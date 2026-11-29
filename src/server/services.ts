@@ -158,9 +158,26 @@ export class Services {
     // Idempotent: re-sending the same seq replaces it.
     this.db.tx(() => {
       this.db.run('INSERT OR REPLACE INTO recording_chunks (recording_id, seq, bytes) VALUES (?,?,?)', [r.id, seq, data.length])
-      this.db.run('UPDATE recordings SET bytes = (SELECT COALESCE(SUM(bytes),0) FROM recording_chunks WHERE recording_id = ?) WHERE id = ?', [r.id, r.id])
+      this.db.run('UPDATE recordings SET bytes = (SELECT COALESCE(SUM(bytes),0) FROM recording_chunks WHERE recording_id = ?), last_chunk_at = ? WHERE id = ?', [r.id, nowIso(), r.id])
     })
     return { bytes: this.getRecording(userId, r.id).bytes }
+  }
+
+  /**
+   * Recordings whose client vanished mid-capture (app killed, phone died) still have their streamed
+   * chunks on the server. After `idleMs` without new audio they are saved as captures, marked recovered.
+   */
+  async recoverStaleRecordings(idleMs = 5 * 60_000): Promise<number> {
+    const cutoff = new Date(Date.now() - idleMs).toISOString()
+    const stale = this.db.all<RecordingRow>("SELECT * FROM recordings WHERE status = 'recording' AND bytes > 0 AND last_chunk_at < ?", [cutoff])
+    for (const r of stale) {
+      try {
+        this.db.run('UPDATE recordings SET recovered = 1 WHERE id = ?', [r.id])
+        await this.finishRecording(r.user_id, r.id)
+        log.info('recovered interrupted recording', { recordingId: r.id })
+      } catch (e) { log.warn('recovery failed', { recordingId: r.id, error: errMsg(e) }) }
+    }
+    return stale.length
   }
 
   cancelRecording(userId: string, recordingId: string) {

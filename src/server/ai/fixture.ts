@@ -1,4 +1,4 @@
-import { HEDGES } from './guards.js'
+import { COMMITMENT, HEDGES } from './guards.js'
 import type { AiProvider, JournalCleanResult, PartnerInput, PartnerOutput, ThreadUpdateInput, ThreadUpdateOutput } from './types.js'
 
 /**
@@ -25,7 +25,6 @@ export function lightClean(transcript: string): string {
   return sentences.join(' ').replace(/\bi\b/g, 'I')
 }
 
-const COMMIT = /\b(decided|let'?s go with|i'?ll|i will|we'?ll|we will|going with|settled on)\b/i
 const QUESTION_START = /^(should|when|how|what|which|who|why|do|does|is|can|will)\b/i
 
 function words(s: string, n: number) {
@@ -52,7 +51,7 @@ export class FixtureAi implements AiProvider {
       const sentences = splitSentences(lightClean(c.text))
       if (sentences[0]) out.gists.push({ captureId: c.id, gist: words(sentences[0], 9) })
       for (const s of sentences) {
-        if (COMMIT.test(s) && !HEDGES.test(s)) {
+        if (COMMITMENT.test(s) && !HEDGES.test(s) && !/instruction/i.test(s)) {
           const dt = s.replace(/[.!]$/, '').replace(/^(okay,?\s*)?(i'?ve |we'?ve )?(decided (to )?|let'?s go with )/i, '')
           out.newDecisions.push({ text: dt.charAt(0).toUpperCase() + dt.slice(1), evidenceQuote: s, sourceCaptureId: c.id, supersedesDecisionId: null })
         } else if (s.endsWith('?') || (QUESTION_START.test(s) && s.endsWith('?'))) {

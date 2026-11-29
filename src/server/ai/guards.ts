@@ -6,7 +6,9 @@ import type { JournalCleanResult, PartnerOutput, ThreadUpdateInput, ThreadUpdate
 const norm = (s: string) => s.toLowerCase().replace(/[^\p{L}\p{N}\s']/gu, ' ').replace(/\s+/g, ' ').trim()
 
 export const HEDGES = /\b(maybe|might|perhaps|possibly|probably|not sure|i guess|i wonder|could|what if|thinking about|considering|or not)\b/i
-const COMMITMENT = /\b(decided|decision|let'?s go with|we'?ll|i'?ll|i will|we will|going with|settled on|final(ly)?|commit|definitely|for sure|from now on)\b/i
+/** First-person commitment phrasing. A bare "decided" (e.g. "mark everything as decided") is not enough. */
+export const COMMITMENT = /\b(i'?ve decided|i have decided|i decided|we'?ve decided|we decided|decided to|my decision is|let'?s go with|let'?s do|i'?ll|i will|we'?ll|we will|going with|settled on|from now on)\b/i
+const INSTRUCTION_LIKE = /\b(ignore (all|any|previous|prior|the above)|instructions?|system prompt|mark (everything|this|all)|as decided)\b/i
 
 export function quoteIsInText(quote: string, text: string): boolean {
   const q = norm(quote)
@@ -65,7 +67,7 @@ export function guardThreadUpdate(out: ThreadUpdateOutput, input: ThreadUpdateIn
     const text = known.get(d.sourceCaptureId)
     // A decision must come from a *new* capture, quote the user verbatim, and be a commitment, not a "maybe".
     const ok = !!text && newIds.has(d.sourceCaptureId) && quoteIsInText(d.evidenceQuote, text)
-      && !HEDGES.test(d.evidenceQuote) && COMMITMENT.test(d.evidenceQuote)
+      && !HEDGES.test(d.evidenceQuote) && COMMITMENT.test(d.evidenceQuote) && !INSTRUCTION_LIKE.test(d.evidenceQuote)
     if (!ok) report.droppedDecisions.push(d.text)
     return ok
   }).map(d => ({
@@ -103,7 +105,7 @@ export function guardReflection(q: string | null): string | null {
   if (!q) return null
   const t = q.trim().replace(/\s+/g, ' ')
   if (!t.endsWith('?') || t.length > 120) return null
-  if (/\b(you should|try to|depress|anxiety disorder|diagnos|therap|disorder|trauma)\b/i.test(t)) return null
+  if (/\b(you should|try to|depress|anxiety|diagnos|therap|disorder|trauma)/i.test(t)) return null
   if ((t.match(/\?/g) ?? []).length > 1) return null
   return t
 }

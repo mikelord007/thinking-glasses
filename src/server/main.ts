@@ -34,9 +34,12 @@ export function buildServer(cfg = loadConfig()) {
 const isMain = process.argv[1] && path.resolve(process.argv[1]).replace(/\.ts$/, '.js') === path.resolve(new URL(import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1')).replace(/\.ts$/, '.js')
 
 if (isMain) {
-  const { app, worker, cfg, ctx } = buildServer()
+  const { app, worker, cfg, ctx, svc } = buildServer()
   if (!cfg.encryptionKey) log.warn('APP_ENCRYPTION_KEY is not set: live Notion/Google connections are disabled until it is configured')
-  if (cfg.workerEnabled) worker.start()
+  if (cfg.workerEnabled) {
+    worker.start()
+    setInterval(() => { void svc.recoverStaleRecordings() }, 60_000).unref()
+  }
   serve({ fetch: app.fetch, port: cfg.port }, info => {
     log.info('Thinking Glasses server listening', {
       port: info.port, publicBaseUrl: cfg.publicBaseUrl,

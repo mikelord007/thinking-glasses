@@ -76,6 +76,8 @@ CREATE TABLE recordings (
   scripted_transcript TEXT,
   responds_to_suggestion_id TEXT,
   capture_id TEXT,
+  last_chunk_at TEXT,
+  recovered INTEGER NOT NULL DEFAULT 0,
   UNIQUE (user_id, client_recording_id)
 );
 
