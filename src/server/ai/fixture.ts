@@ -1,5 +1,5 @@
-import { COMMITMENT, HEDGES } from './guards.js'
-import type { AiProvider, JournalCleanResult, PartnerInput, PartnerOutput, ThreadUpdateInput, ThreadUpdateOutput } from './types.js'
+import { COMMITMENT } from './guards.js'
+import type { AiProvider, JournalCleanResult, PartnerInput, PartnerOutput, ThreadUpdateInput, ThreadUpdateOutput, OpenerEvent } from './types.js'
 
 /**
  * Deterministic, rule-based stand-in for a language model. Used in CI and in demo mode.
@@ -34,6 +34,16 @@ function words(s: string, n: number) {
 
 const contentSet = (s: string) => new Set(s.toLowerCase().split(/[^a-z0-9']+/).filter(w => w.length > 3))
 
+const TENTATIVE_ACTION = /^(maybe|perhaps)\b|\b(i|we) (could|should|need to|want to|might)\b/i
+
+/** Rule-based short label: the part before a colon, or the first three words, without brackets. */
+export function ruleShortLabel(title: string): string {
+  const plain = title.replace(/\([^)]*\)?/g, ' ').replace(/\.\.\.$/, '').replace(/\s+/g, ' ').trim()
+  const head = plain.includes(':') && plain.split(':')[0].trim().split(' ').length <= 2 ? plain.split(':')[0].trim() : plain
+  const short = head.split(' ').slice(0, 3).join(' ').replace(/[:,;-]+$/, '').trim()
+  return (short || plain || title).slice(0, 28)
+}
+
 export class FixtureAi implements AiProvider {
   readonly name = 'Demo AI (rule-based, not a language model)'
   readonly live = false
@@ -51,8 +61,9 @@ export class FixtureAi implements AiProvider {
       const sentences = splitSentences(lightClean(c.text))
       if (sentences[0]) out.gists.push({ captureId: c.id, gist: words(sentences[0], 9) })
       for (const s of sentences) {
-        if (COMMITMENT.test(s) && !HEDGES.test(s) && !/instruction/i.test(s)) {
-          const dt = s.replace(/[.!]$/, '').replace(/^(okay,?\s*)?(i'?ve |we'?ve )?(decided (to )?|let'?s go with )/i, '')
+        // Rule-based stand-in for the model: a sentence is actionable if it commits to something or floats doing it.
+        if ((COMMITMENT.test(s) || TENTATIVE_ACTION.test(s)) && !s.endsWith('?') && !/instruction/i.test(s)) {
+          const dt = s.replace(/[.!]$/, '').replace(/^(okay,?\s*)?(i'?ve |we'?ve )?(decided (to )?|let'?s go with )/i, '').replace(/^(maybe|perhaps)\s+(i |we )?(could |should |can )?/i, '').replace(/^(i|we) (could|should|need to|want to|might) /i, '')
           out.newDecisions.push({ text: dt.charAt(0).toUpperCase() + dt.slice(1), evidenceQuote: s, sourceCaptureId: c.id, supersedesDecisionId: null })
         } else if (s.endsWith('?') || (QUESTION_START.test(s) && s.endsWith('?'))) {
           out.newOpenQuestions.push({ text: s, sourceCaptureId: c.id })
@@ -104,5 +115,19 @@ export class FixtureAi implements AiProvider {
 
   async reflect(transcript: string): Promise<string | null> {
     return transcript.trim().split(/\s+/).length < 6 ? null : 'Which moment from today would you like to say a little more about?'
+  }
+
+  /** No model here: the name is simply the first few words that were said. */
+  async nameIdea(transcript: string): Promise<string> {
+    return transcript.replace(/[^\p{L}\p{N}' -]+/gu, ' ').trim().split(/\s+/).slice(0, 4).join(' ')
+  }
+
+  /** No model here: a fixed question about the first event. */
+  async reflectOpener(events: OpenerEvent[]): Promise<string | null> {
+    return events[0] ? `What would you do differently about ${ruleShortLabel(events[0].title).toLowerCase()} today?` : null
+  }
+
+  async shortLabels(titles: string[]): Promise<string[]> {
+    return titles.map(ruleShortLabel)
   }
 }

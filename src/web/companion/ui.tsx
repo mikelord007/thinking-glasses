@@ -100,6 +100,31 @@ export function Section({ title, aside, children, id }: { title: string; aside?:
   )
 }
 
+/** A small "more" menu for actions that are rarely needed. Closes on choice, outside click or Escape. */
+export function Menu({ label, items }: { label: string; items: Array<{ label: string; onSelect: () => unknown }> }) {
+  const ref = useRef<HTMLDetailsElement>(null)
+  useEffect(() => {
+    const close = (e: Event) => {
+      const el = ref.current
+      if (!el?.open) return
+      if (e instanceof KeyboardEvent ? e.key === 'Escape' : !el.contains(e.target as Node)) el.open = false
+    }
+    document.addEventListener('click', close)
+    document.addEventListener('keydown', close)
+    return () => { document.removeEventListener('click', close); document.removeEventListener('keydown', close) }
+  }, [])
+  return (
+    <details class="menu" ref={ref}>
+      <summary class="icon-btn" aria-label={label}>
+        <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="5" cy="12" r="1.7" /><circle cx="12" cy="12" r="1.7" /><circle cx="19" cy="12" r="1.7" /></svg>
+      </summary>
+      <div class="menu-pop">
+        {items.map(it => <button key={it.label} type="button" onClick={() => { if (ref.current) ref.current.open = false; void it.onSelect() }}>{it.label}</button>)}
+      </div>
+    </details>
+  )
+}
+
 export const ApiContext = { current: null as unknown as Api }
 export const api = () => ApiContext.current
 

@@ -10,8 +10,19 @@ fs.mkdirSync(out, { recursive: true })
 const browser = await chromium.launch()
 const errors = []
 async function run(name, viewport, colorScheme = 'light') {
-  const ctx = await browser.newContext({ viewport, colorScheme, timezoneId: 'Asia/Kolkata' })
+  const ctx = await browser.newContext({ viewport, colorScheme, timezoneId: 'Asia/Kolkata', reducedMotion: 'reduce' })
   const page = await ctx.newPage()
+  // Every full-page screenshot also checks that nothing is wider than the screen.
+  const shot = page.screenshot.bind(page)
+  page.screenshot = async opts => {
+    const wide = await page.evaluate(() => {
+      const vw = document.documentElement.clientWidth
+      const bad = [...document.querySelectorAll('body *')].filter(e => { const r = e.getBoundingClientRect(); return r.width > 0 && (r.right > vw + 1 || r.left < -1) && !e.closest('.sr-only, .skip') })
+      return bad.slice(0, 4).map(e => `${e.tagName.toLowerCase()}.${e.className} right=${Math.round(e.getBoundingClientRect().right)} vw=${vw}`)
+    })
+    if (wide.length) errors.push(`${name} ${opts.path}: wider than the screen: ${wide.join(' | ')}`)
+    return shot(opts)
+  }
   page.on('console', m => { if (m.type() === 'error') errors.push(`${name}: ${m.text()}`) })
   page.on('pageerror', e => errors.push(`${name}: ${e.message}`))
   await page.goto(base + '/')
@@ -41,7 +52,7 @@ async function run(name, viewport, colorScheme = 'light') {
   await page.waitForSelector('.timeline .capture')
   await page.waitForTimeout(500)
   await page.screenshot({ path: `${out}/${name}-04-thread.png`, fullPage: true })
-  await page.getByRole('button', { name: 'Show' }).click()
+  await page.locator('.notion-preview summary').click()
   await page.waitForTimeout(1200)
   await page.locator('.notion-preview').screenshot({ path: `${out}/${name}-05-sim-notion.png` })
   await page.goto(`${base}/#/journal`)
@@ -73,7 +84,7 @@ async function run(name, viewport, colorScheme = 'light') {
 
 await run('desktop', { width: 1280, height: 900 })
 await run('phone', { width: 390, height: 844 })
-await run('phone-dark', { width: 390, height: 844 }, 'dark')
+await run('narrow', { width: 280, height: 700 })
 await browser.close()
 if (errors.length) { console.error('Console errors:\n' + errors.join('\n')); process.exit(1) }
 console.log('ok')

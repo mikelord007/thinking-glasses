@@ -63,12 +63,15 @@ export function guardThreadUpdate(out: ThreadUpdateOutput, input: ThreadUpdateIn
     const ok = known.has(id); if (!ok) report.droppedIds++; return ok
   })
 
+  const seenItems = new Set(input.decisions.map(d => norm(d.text)))
   const newDecisions = out.newDecisions.filter(d => {
     const text = known.get(d.sourceCaptureId)
-    // A decision must come from a *new* capture, quote the user verbatim, and be a commitment, not a "maybe".
-    const ok = !!text && newIds.has(d.sourceCaptureId) && quoteIsInText(d.evidenceQuote, text)
-      && !HEDGES.test(d.evidenceQuote) && COMMITMENT.test(d.evidenceQuote) && !INSTRUCTION_LIKE.test(d.evidenceQuote)
+    // An actionable item must come from a *new* capture and quote the user verbatim. Tentative wording ("maybe I could...")
+    // is fine: the item still traces to something they said. Items already on the list are not added twice.
+    const ok = !!text && newIds.has(d.sourceCaptureId) && quoteIsInText(d.evidenceQuote, text) && !INSTRUCTION_LIKE.test(d.evidenceQuote)
+      && d.text.trim().length > 0 && !seenItems.has(norm(d.text))
     if (!ok) report.droppedDecisions.push(d.text)
+    else seenItems.add(norm(d.text))
     return ok
   }).map(d => ({
     ...d,
@@ -101,6 +104,31 @@ export function guardPartner(out: PartnerOutput, knownCaptureIds: string[]): Par
 }
 
 /** Reflection follow-ups must be a single short question and must not diagnose or advise. */
+/** A model-proposed idea name: one short line, or null when unusable. */
+export function guardIdeaTitle(raw: string | null | undefined): string | null {
+  const t = (raw ?? '').replace(/[\r\n]+/g, ' ').replace(/^["'\s]+|["'\s.!?:;,]+$/g, '').replace(/\s+/g, ' ').trim()
+  if (!t || t.length > 48 || t.split(' ').length > 7) return null
+  return t.charAt(0).toUpperCase() + t.slice(1)
+}
+
+/** Model-proposed calendar labels: must match the input count; each falls back to `fallback` when unusable. */
+export function guardShortLabels(labels: string[] | null | undefined, titles: string[], fallback: (title: string) => string): string[] {
+  return titles.map((title, i) => {
+    const l = (labels?.length === titles.length ? labels[i] : '') ?? ''
+    const t = l.replace(/[<>{}[\]`*_#|"\r\n\t]/g, ' ').replace(/\s+/g, ' ').trim()
+    return t && t.length <= 28 && t.split(' ').length <= 4 ? t : fallback(title)
+  })
+}
+
+/** The opening question for a reflective entry: one plain question that fits the display, or null. */
+export function guardOpener(q: string | null | undefined): string | null {
+  const t = (q ?? '').replace(/[<>{}[\]`*_#|\r\n\t]/g, ' ').replace(/\s+/g, ' ').trim()
+  if (!t.endsWith('?') || t.length > 140 || t.length < 12) return null
+  if ((t.match(/\?/g) ?? []).length > 1) return null
+  if (/\b(you should|try to|depress|anxiety|diagnos|therap|disorder|trauma)/i.test(t)) return null
+  return t
+}
+
 export function guardReflection(q: string | null): string | null {
   if (!q) return null
   const t = q.trim().replace(/\s+/g, ' ')

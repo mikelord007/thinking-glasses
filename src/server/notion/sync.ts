@@ -19,7 +19,7 @@ const INTRO = 'Synced from Thinking Glasses. The app only updates the sections a
 
 const SECTIONS = [
   { name: 'summary', title: 'Current understanding' },
-  { name: 'decisions', title: 'Decisions' },
+  { name: 'decisions', title: 'Actionable items' },
   { name: 'questions', title: 'Open questions' },
   { name: 'suggestions', title: 'AI suggestions' },
   { name: 'research', title: 'Research' },
@@ -253,13 +253,13 @@ export class NotionSync {
     const suggestions = this.db.all<SuggestionRow>("SELECT * FROM suggestions WHERE thread_id = ? AND status != 'dismissed' ORDER BY created_at", [t.id])
     const research = this.db.all<ResearchRow>("SELECT * FROM research WHERE thread_id = ? AND status = 'done' ORDER BY created_at", [t.id])
     const none = (s: string) => [paragraph(s, { color: 'gray' })]
-    const label: Record<string, string> = { proposed: 'Proposed', candidate: 'Saved as candidate', rejected: 'Rejected', adopted: 'Adopted as decision by you' }
+    const label: Record<string, string> = { proposed: 'Proposed', candidate: 'Saved as candidate', rejected: 'Rejected', adopted: 'Added to your actionable items by you' }
     return {
       summary: t.summary ? paragraphs(t.summary) : none('No summary yet.'),
       decisions: decisions.length ? decisions.map(d => bullet([
         ...rt(d.text, d.superseded_by_id ? { color: 'gray' } : {}),
         ...rt(d.superseded_by_id ? '  (superseded)' : d.origin === 'promoted-suggestion' ? '  (from an AI suggestion you adopted)' : '', { color: 'gray' }),
-      ])) : none('No explicit decisions yet. Tentative ideas stay in the summary until you decide.'),
+      ])) : none('No actionable items yet.'),
       questions: questions.length ? questions.map(q => bullet([...rt(q.text, q.status === 'resolved' ? { color: 'gray' } : {}), ...rt(q.status === 'resolved' ? '  (resolved)' : '', { color: 'gray' })])) : none('No open questions.'),
       suggestions: suggestions.length ? suggestions.map(s => bullet([
         ...rt(`[${label[s.status] ?? s.status}] `, { bold: true }), ...rt(`${s.action === 'challenge' ? 'Challenge' : 'Build on'}: ${s.text}`),

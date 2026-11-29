@@ -93,39 +93,39 @@ export function createApp(ctx: AppContext, svc: Services) {
   // OAuth callbacks are public (the browser arrives from the provider) and are bound to a user by `state`.
   app.get('/oauth/notion/callback', async c => {
     const st = consumeState(c.req.query('state'), 'notion')
-    if (!st) return c.redirect(`${cfg.publicBaseUrl}/#/settings?error=notion-state`)
+    if (!st) return c.redirect(`${cfg.publicBaseUrl}/#/connected/notion?error=state`)
     const code = c.req.query('code')
-    if (!code || !cfg.notionClientId || !cfg.notionClientSecret || !ctx.cipher) return c.redirect(`${cfg.publicBaseUrl}/#/settings?error=notion-denied`)
+    if (!code || !cfg.notionClientId || !cfg.notionClientSecret || !ctx.cipher) return c.redirect(`${cfg.publicBaseUrl}/#/connected/notion?error=denied`)
     const res = await ctx.fetchImpl('https://api.notion.com/v1/oauth/token', {
       method: 'POST',
       headers: { Authorization: `Basic ${Buffer.from(`${cfg.notionClientId}:${cfg.notionClientSecret}`).toString('base64')}`, 'Content-Type': 'application/json', 'Notion-Version': '2026-03-11' },
       body: JSON.stringify({ grant_type: 'authorization_code', code, redirect_uri: `${cfg.publicBaseUrl}/oauth/notion/callback` }),
     })
-    if (!res.ok) { log.warn('notion token exchange failed', { status: res.status }); return c.redirect(`${cfg.publicBaseUrl}/#/settings?error=notion-exchange`) }
+    if (!res.ok) { log.warn('notion token exchange failed', { status: res.status }); return c.redirect(`${cfg.publicBaseUrl}/#/connected/notion?error=exchange`) }
     const j = await res.json() as { access_token: string; refresh_token?: string | null; workspace_id?: string; workspace_name?: string; bot_id?: string }
     upsertNotion(st.user_id, 'oauth', j.access_token, j.refresh_token ?? null, j.workspace_id ?? null, j.workspace_name ?? null, j.bot_id ?? null)
-    return c.redirect(`${cfg.publicBaseUrl}/#/settings?notion=connected`)
+    return c.redirect(`${cfg.publicBaseUrl}/#/connected/notion`)
   })
 
   app.get('/oauth/google/callback', async c => {
     const st = consumeState(c.req.query('state'), 'google')
-    if (!st) return c.redirect(`${cfg.publicBaseUrl}/#/settings?error=google-state`)
+    if (!st) return c.redirect(`${cfg.publicBaseUrl}/#/connected/calendar?error=state`)
     const code = c.req.query('code')
-    if (!code || !cfg.googleClientId || !cfg.googleClientSecret || !ctx.cipher) return c.redirect(`${cfg.publicBaseUrl}/#/settings?error=google-denied`)
+    if (!code || !cfg.googleClientId || !cfg.googleClientSecret || !ctx.cipher) return c.redirect(`${cfg.publicBaseUrl}/#/connected/calendar?error=denied`)
     const res = await ctx.fetchImpl('https://oauth2.googleapis.com/token', {
       method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
       body: new URLSearchParams({ code, client_id: cfg.googleClientId, client_secret: cfg.googleClientSecret, redirect_uri: `${cfg.publicBaseUrl}/oauth/google/callback`, grant_type: 'authorization_code' }),
     })
-    if (!res.ok) { log.warn('google token exchange failed', { status: res.status }); return c.redirect(`${cfg.publicBaseUrl}/#/settings?error=google-exchange`) }
+    if (!res.ok) { log.warn('google token exchange failed', { status: res.status }); return c.redirect(`${cfg.publicBaseUrl}/#/connected/calendar?error=exchange`) }
     const j = await res.json() as { access_token: string; refresh_token?: string; expires_in: number; scope: string }
     const granted = j.scope.split(' ')
-    if (!granted.includes(GOOGLE_SCOPES[0])) return c.redirect(`${cfg.publicBaseUrl}/#/settings?error=google-scope`)
+    if (!granted.includes(GOOGLE_SCOPES[0])) return c.redirect(`${cfg.publicBaseUrl}/#/connected/calendar?error=scope`)
     const now = nowIso()
     db.run(`INSERT INTO google_connections (user_id, access_token_enc, refresh_token_enc, expires_at, scopes, status, created_at, updated_at) VALUES (?,?,?,?,?,'connected',?,?)
       ON CONFLICT(user_id) DO UPDATE SET access_token_enc = excluded.access_token_enc, refresh_token_enc = COALESCE(excluded.refresh_token_enc, google_connections.refresh_token_enc),
       expires_at = excluded.expires_at, scopes = excluded.scopes, status = 'connected', last_error = NULL, updated_at = excluded.updated_at`,
     [st.user_id, ctx.cipher.encrypt(j.access_token), j.refresh_token ? ctx.cipher.encrypt(j.refresh_token) : null, new Date(Date.now() + j.expires_in * 1000).toISOString(), j.scope, now, now])
-    return c.redirect(`${cfg.publicBaseUrl}/#/settings?calendar=connected`)
+    return c.redirect(`${cfg.publicBaseUrl}/#/connected/calendar`)
   })
 
   function newState(userId: string, provider: string) {
@@ -271,6 +271,16 @@ export function createApp(ctx: AppContext, svc: Services) {
     const tz = c.req.query('tz') && isValidTimeZone(c.req.query('tz')!) ? c.req.query('tz')! : u.time_zone
     const date = c.req.query('date') ?? localDateOf(ctx.now(u), tz)
     return c.json(await svc.calendarPrompts(u.id, date, tz))
+  })
+  app.get('/api/journal/streak', c => {
+    const u = ctx.user(uid(c))
+    const tz = c.req.query('tz') && isValidTimeZone(c.req.query('tz')!) ? c.req.query('tz')! : u.time_zone
+    return c.json({ days: svc.journalStreak(u.id, tz) })
+  })
+  app.get('/api/journal/reflect-prompt', async c => {
+    const u = ctx.user(uid(c))
+    const tz = c.req.query('tz') && isValidTimeZone(c.req.query('tz')!) ? c.req.query('tz')! : u.time_zone
+    return c.json(await svc.reflectPrompt(u.id, localDateOf(ctx.now(u), tz), tz))
   })
   app.get('/api/journal/:date', c => c.json(svc.journalDay(uid(c), c.req.param('date'))))
 

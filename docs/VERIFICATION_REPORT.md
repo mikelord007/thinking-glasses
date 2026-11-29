@@ -5,7 +5,7 @@
 |---|---|
 | `npm run typecheck` (web + server tsconfigs) | pass |
 | `npm run lint` (ESLint + typescript-eslint) | pass, 0 problems |
-| `npm test` | **52/52 pass** (4 files: integration flows, controller, domain, Notion HTTP) |
+| `npm test` | **74/74 pass** (6 files: integration flows, controller, domain, Notion HTTP, Google Calendar with a mocked Google, idea naming and calendar labels) |
 | `npm run build` (Vite web + tsc server) | pass; production server started from `dist-server/` and served the companion |
 | `npm run pack:glasses` (official `evenhub pack`, CLI 0.2.0) | pass → `build/thinking-glasses-0.1.0.ehpk` (66 KB, `min_app_version` 2.2.10 stamped) |
 | `npm run test:live` | 8 tests **skipped** — no credentials available in this environment |
@@ -20,7 +20,7 @@
 | Journal cleaning preserves meaning | `domain.test.ts` › journal cleaning (fillers removed, hedges kept; invented feelings/lessons rejected; over-shortening rejected; ungrounded titles dropped) |
 | Calendar prompts don't assert attendance | `domain.test.ts` › calendar prompts (wording, cancelled/declined skipped, all-day, empty day, sanitizing) |
 | Local dates / time zones / DST | `domain.test.ts` › local dates (Kolkata midnight, LA, NY 23h/25h days, invalid zone) |
-| Thread routing | `flows.test.ts` › routing (thread, explicit inbox, move, archived thread rejected) |
+| Thread routing | `flows.test.ts` › routing (thread, move, archived thread rejected) |
 | AI suggestions never auto-become decisions | `flows.test.ts` › E2E 3; `domain.test.ts` › resume card |
 | Summary updates preserve earlier captures | `flows.test.ts` › E2E 2 (versioned history, first capture intact) |
 | Concurrent capture/summary | `flows.test.ts` › concurrency (forced race; optimistic version; all captures incorporated once) |
@@ -51,7 +51,7 @@ AI behaviour in CI uses the deterministic rule-based fixture (`src/server/ai/fix
 | Claude (summaries, decisions, partner, reflection, cleaning) | Implemented, tested with deterministic fixtures — **blocked: needs `ANTHROPIC_API_KEY`** for live verification |
 | Research (Claude web search) | Implemented, unavailable path tested — **blocked: needs `ANTHROPIC_API_KEY`** (and web search enabled for the org) |
 | Notion | Implemented; sync logic tested against simulated Notion, HTTP client tested with mocked fetch — **blocked: needs a Notion integration (OAuth client or internal token + shared page) and `APP_ENCRYPTION_KEY`** |
-| Google Calendar | Implemented; mapping/prompt logic tested, OAuth/HTTP untested — **blocked: needs Google OAuth client** |
+| Google Calendar | Implemented; OAuth start/callback, token storage and refresh, `events.list` request shape and prompt wording tested against a **mocked** Google (`calendar-http.test.ts`); journal recap seen in the official simulator with the simulated demo calendar. Never run against a real Google account — **blocked: needs Google OAuth client**. Sign-in from inside the Even app (handed to the phone browser) is unverified on a phone |
 | Demo mode (simulated Notion/calendar/STT/AI, simulated clock) | Implemented, tested end to end |
 
 ## Known limitations

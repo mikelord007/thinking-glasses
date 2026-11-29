@@ -282,4 +282,22 @@ CREATE TABLE sim_notion_objects (
 CREATE INDEX sim_notion_parent ON sim_notion_objects(parent_id, position);
 `,
   },
+  {
+    id: 2,
+    name: 'remove quick-capture inbox',
+    // Quick capture was removed. Existing inbox threads become ordinary ideas; the is_inbox column is no longer read.
+    sql: `
+DROP INDEX IF EXISTS threads_one_inbox;
+UPDATE threads SET is_inbox = 0 WHERE is_inbox = 1;
+`,
+  },
+  {
+    id: 3,
+    name: 'auto-named ideas',
+    // New ideas started on the glasses are named from what was said. The leftover inbox thread is archived (not deleted).
+    sql: `
+ALTER TABLE threads ADD COLUMN title_auto INTEGER NOT NULL DEFAULT 0;
+UPDATE threads SET status = 'archived' WHERE title = 'Inbox (unsorted)' AND status = 'active';
+`,
+  },
 ]

@@ -13,8 +13,8 @@ export const ThreadUpdateSchema = z.object({
   summarySourceCaptureIds: z.array(z.string()).describe('Ids of captures the summary draws on.'),
   gists: z.array(z.object({ captureId: z.string(), gist: z.string().describe('<= 9 words, what this capture added') })),
   newDecisions: z.array(z.object({
-    text: z.string().describe('The decision, short, as the user stated it'),
-    evidenceQuote: z.string().describe('Exact words from the capture transcript where the user commits to it'),
+    text: z.string().describe('The actionable item as a short instruction starting with a verb'),
+    evidenceQuote: z.string().describe('Exact words from the capture transcript where the user mentions it'),
     sourceCaptureId: z.string(),
     supersedesDecisionId: z.string().nullable(),
   })),
@@ -50,6 +50,16 @@ export interface PartnerInput {
   focus: string | null
 }
 
+export interface OpenerEvent { title: string; time: string; description: string | null }
+
+export const NameIdeaSchema = z.object({
+  title: z.string().describe('Two to four words, no quotes, no trailing punctuation.'),
+})
+
+export const ShortLabelsSchema = z.object({
+  labels: z.array(z.string()).describe('One label per input title, in the same order. One to three words each.'),
+})
+
 export const ReflectSchema = z.object({
   question: z.string().nullable().describe('At most one short, open, non-leading follow-up question, or null.'),
 })
@@ -72,4 +82,10 @@ export interface AiProvider {
   updateThread(input: ThreadUpdateInput): Promise<ThreadUpdateOutput>
   partner(input: PartnerInput): Promise<PartnerOutput>
   reflect(transcript: string): Promise<string | null>
+  /** A two-to-four word name for a new idea, from its first spoken thought. */
+  nameIdea(transcript: string): Promise<string>
+  /** One specific question to open a reflective journal entry, drawn from today's calendar, or null. */
+  reflectOpener(events: OpenerEvent[]): Promise<string | null>
+  /** One-to-three word labels for calendar event titles, same order and count. */
+  shortLabels(titles: string[]): Promise<string[]>
 }

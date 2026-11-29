@@ -45,7 +45,7 @@ export function GlassesPreviewPage({ me }: { me: MeDTO }) {
         <div class="lens" role="img" aria-label={s ? `${s.header}. ${s.body ?? ''} ${(s.list ?? []).join(', ')}` : 'blank'}>
           {s && (
             <>
-              <div class="lens-header">{s.header}</div>
+              {s.header && <div class="lens-header"><span>{s.header}</span>{s.corner && <span>{s.corner}</span>}</div>}
               {s.body !== undefined && <pre class="lens-body">{s.body}</pre>}
               {s.list && (
                 <ul class="lens-list">

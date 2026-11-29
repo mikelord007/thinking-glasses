@@ -14,8 +14,10 @@ export type GlassesInput =
 export type Lifecycle = 'exit' | 'abnormal-exit' | 'foreground-enter' | 'foreground-exit' | 'device-connected' | 'device-disconnected' | 'hidden' | 'visible'
 
 export interface Screen {
-  /** One short line at the top (destination / context). */
+  /** One short line at the top (destination / context). Empty string: no header, content starts at the top. */
   header: string
+  /** A few characters in the top-right corner (e.g. the journal streak). Only drawn when there is a header row. */
+  corner?: string
   /** Body text. Omit for list-only screens. */
   body?: string
   /** Selectable options (native list, swipe to move, tap to choose). */

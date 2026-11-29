@@ -27,10 +27,13 @@ None of these have been run on physical glasses yet. Record date, Even app versi
 - [ ] Ideas → New idea → say a name → thread created with that name.
 - [ ] Add thoughts across two sessions; "Where did I leave off?" shows Decided / Open / Latest correctly and readably.
 - [ ] Challenge this / Build on this return within a few seconds; Save as candidate / Dismiss / Respond work.
-- [ ] Research a question (with `ANTHROPIC_API_KEY`): short takeaway on glasses, sources in the companion.
+- [ ] Research a question (with `ANTHROPIC_API_KEY`) from the phone screen: sources shown there. Research is no longer offered on the glasses.
+- [ ] Ideas > + New idea starts recording at once; after saving, the idea's name appears on the saved screen within a few seconds and in the Ideas list.
+- [ ] Selection outlines wrap the option text and no label is cut short ("Add a thought", long idea names). The width is estimated, so check this on real glasses.
+- [ ] An idea offers "Add a thought" plus one option: "Where did I leave off?" if not touched today, else "Challenge this" (has a decision) or "Build on this".
 
 ## Journal & calendar
-- [ ] Today's prompts with Google Calendar connected: prompts say "scheduled"/"on your calendar", skip cancelled/declined events.
+- [ ] Journal with Google Calendar connected: header is the date, one line of short event labels (no times), cancelled/declined events skipped.
 - [ ] Help me reflect: at most one follow-up question appears after saving.
 - [ ] Capture just before and after local midnight lands on the correct days.
 
@@ -38,3 +41,10 @@ None of these have been run on physical glasses yet. Record date, Even app versi
 - [ ] Revoke the Notion integration: captures show "sync failed, retry available"; Settings shows "Reconnect needed"; after reconnecting, everything syncs once.
 - [ ] Airplane mode on phone mid-upload: error screen offers Retry; after reconnecting, the capture saves once.
 - [ ] Display text never truncates mid-word in a misleading way; no unsupported glyphs dropped.
+
+## Google Calendar (needs a phone and a Google OAuth client)
+- [ ] First run in the Even app shows "Set up Thinking Glasses" with Google Calendar and Notion; "Skip for now" works.
+- [ ] "Connect Google Calendar" shows the "Open in browser" link. Check what the Even app does with it: it should open the phone's own browser. If it opens inside the Even app, Google refuses the sign-in ("disallowed_useragent"); use "Copy link" and paste it into the browser.
+- [ ] After approving in the browser, the page says "Google Calendar is connected"; back in the Even app the status changes within about 15 seconds (or tap "Check connection").
+- [ ] On the glasses, Journal shows today's events as "was scheduled at..." lines above Just listen / Help me reflect, and the lines stay visible while recording.
+- [ ] Cancelled and declined events do not appear. A day with no events shows the plain Journal menu.

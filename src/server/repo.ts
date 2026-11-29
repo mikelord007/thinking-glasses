@@ -11,7 +11,7 @@ export interface UserRow {
   input_source_pref: 'glasses' | 'phone'; retain_audio: number; onboarding_done: number; created_at: string
 }
 export interface ThreadRow {
-  id: string; user_id: string; title: string; status: 'active' | 'archived'; is_inbox: number; summary: string | null
+  id: string; user_id: string; title: string; status: 'active' | 'archived'; title_auto: number; summary: string | null
   summary_version: number; summary_status: 'idle' | 'updating' | 'failed'; created_at: string; updated_at: string
 }
 export interface CaptureRow {
@@ -70,9 +70,9 @@ export function setSync(db: Db, userId: string, kind: string, id: string, state:
 // ---- DTO mappers ----
 
 export function captureDto(db: Db, c: CaptureRow): CaptureDTO {
-  const t = c.thread_id ? db.get<{ title: string; is_inbox: number }>('SELECT title, is_inbox FROM threads WHERE id = ?', [c.thread_id]) : undefined
+  const t = c.thread_id ? db.get<{ title: string }>('SELECT title FROM threads WHERE id = ?', [c.thread_id]) : undefined
   return {
-    id: c.id, kind: c.kind, threadId: c.thread_id, threadTitle: t?.title ?? null, isInbox: !!t?.is_inbox,
+    id: c.id, kind: c.kind, threadId: c.thread_id, threadTitle: t?.title ?? null,
     localDate: c.local_date, timeZone: c.time_zone, recordedAt: c.recorded_at, durationMs: c.duration_ms,
     inputSource: c.input_source, journalMode: c.journal_mode, transcript: c.transcript, transcriptStatus: c.transcript_status,
     transcriptError: c.transcript_error, transcriptProvider: c.transcript_provider, cleanedText: c.cleaned_text,
@@ -84,7 +84,7 @@ export function captureDto(db: Db, c: CaptureRow): CaptureDTO {
 export function threadDto(db: Db, t: ThreadRow): ThreadDTO {
   const stats = db.get<{ n: number; last: string | null }>('SELECT COUNT(*) n, MAX(recorded_at) last FROM captures WHERE thread_id = ?', [t.id])!
   return {
-    id: t.id, title: t.title, status: t.status, isInbox: !!t.is_inbox, createdAt: t.created_at, updatedAt: t.updated_at,
+    id: t.id, title: t.title, status: t.status, createdAt: t.created_at, updatedAt: t.updated_at,
     captureCount: stats.n, lastCaptureAt: stats.last, summaryVersion: t.summary_version, summaryStatus: t.summary_status,
     sync: getSync(db, 'thread', t.id),
   }

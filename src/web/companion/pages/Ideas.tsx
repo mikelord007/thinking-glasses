@@ -1,16 +1,16 @@
 import { useState } from 'preact/hooks'
 import type { MeDTO, ResearchDTO, ResumeCard, SuggestionDTO, ThreadDetailDTO } from '../../../shared/types'
-import { api, Button, Empty, ErrorNote, formatDate, Loading, Section, SyncBadge, useData, useToast } from '../ui'
+import { api, Button, Empty, ErrorNote, formatDate, Loading, Menu, Section, SyncBadge, useData, useToast } from '../ui'
 import { CaptureItem } from './CaptureItem'
 import { NotionPreview } from './NotionPreview'
 
 export function ResumeCardView({ card }: { card: ResumeCard }) {
   return (
     <dl class="resume" aria-label="Where you left off">
-      <div><dt>Decided</dt><dd>{card.decided ?? <span class="muted">Nothing decided yet</span>}</dd></div>
+      <div><dt>To do</dt><dd>{card.decided ?? <span class="muted">Nothing yet</span>}</dd></div>
       <div><dt>Open</dt><dd>{card.open ?? <span class="muted">No open question</span>}</dd></div>
       <div><dt>Latest</dt><dd>{card.latest ?? <span class="muted">No captures yet</span>}</dd></div>
-      <p class="resume-meta muted">{card.meta}</p>
+      <p class="resume-meta">{card.meta}</p>
     </dl>
   )
 }
@@ -22,31 +22,31 @@ export function IdeasPage({ me }: { me: MeDTO }) {
   return (
     <div>
       <h1 class="page-title">Ideas</h1>
-      <p class="lede">Each idea is a thread you keep adding to across days. New thoughts join the same thread instead of becoming separate notes.</p>
+      <p class="lede">Each idea is one thread you keep adding to, across days.</p>
       <form class="row add-thread" onSubmit={async e => { e.preventDefault(); if (!title.trim()) return; await api().createThread(title); setTitle(''); reload() }}>
         <label for="new-thread" class="sr-only">New idea name</label>
-        <input id="new-thread" class="input" placeholder="Name a new idea" value={title} onInput={e => setTitle((e.target as HTMLInputElement).value)} />
-        <Button type="submit" kind="primary">Create</Button>
+        <input id="new-thread" class="input" placeholder="Start a new idea" value={title} onInput={e => setTitle((e.target as HTMLInputElement).value)} />
+        {title.trim() && <Button type="submit" kind="primary">Create idea</Button>}
       </form>
       {error && <ErrorNote error={error} onRetry={reload} />}
       {!data ? <Loading /> : data.length === 0 ? (
-        <Empty title="No ideas yet.">
-          <p>Create one here, or on the glasses choose <em>Ideas → New idea</em> and say its name.</p>
+        <Empty title="No ideas yet">
+          <p>Name one above, or on the glasses choose Ideas, then New idea, and start talking. It is named from what you say.</p>
         </Empty>
       ) : (
         <ul class="thread-list">
           {data.map(t => (
-            <li key={t.id} class={t.isInbox ? 'inbox' : ''}>
+            <li key={t.id}>
               <a href={`#/thread/${t.id}`}>
                 <span class="thread-title">{t.title}</span>
-                <span class="muted">{t.captureCount} capture{t.captureCount === 1 ? '' : 's'}{t.lastCaptureAt ? ` · last ${formatDate(t.lastCaptureAt, me.timeZone)}` : ''}{t.status === 'archived' ? ' · archived' : ''}</span>
+                <span class="muted">{t.captureCount} capture{t.captureCount === 1 ? '' : 's'}{t.lastCaptureAt ? `, last ${formatDate(t.lastCaptureAt, me.timeZone)}` : ''}{t.status === 'archived' ? ', archived' : ''}</span>
               </a>
-              <SyncBadge sync={t.sync} compact />
+              {t.sync.state !== 'synced' && t.captureCount > 0 && <SyncBadge sync={t.sync} compact />}
             </li>
           ))}
         </ul>
       )}
-      <label class="check"><input type="checkbox" checked={showArchived} onChange={e => setShowArchived((e.target as HTMLInputElement).checked)} /> Show archived</label>
+      <p class="list-foot"><button class="link" onClick={() => setShowArchived(!showArchived)}>{showArchived ? 'Hide archived ideas' : 'Show archived ideas'}</button></p>
     </div>
   )
 }
@@ -56,7 +56,7 @@ export function ThreadPage({ id, me }: { id: string; me: MeDTO }) {
   const { data: threads } = useData(() => api().threads(), [id])
   const { toast, node } = useToast()
   const [renaming, setRenaming] = useState<string | null>(null)
-  const [decision, setDecision] = useState('')
+  const [decision, setDecision] = useState<string | null>(null)
   const [question, setQuestion] = useState('')
   const [partnerBusy, setPartnerBusy] = useState<string | null>(null)
   const [partnerError, setPartnerError] = useState<string | null>(null)
@@ -64,6 +64,8 @@ export function ThreadPage({ id, me }: { id: string; me: MeDTO }) {
   if (!t) return <Loading />
   const proposed = t.suggestions.filter(s => s.status === 'proposed')
   const others = t.suggestions.filter(s => s.status !== 'proposed' && s.status !== 'dismissed')
+  const canResearch = me.integrations.research.connected
+  const archived = t.status === 'archived'
 
   async function runPartner(action: 'build' | 'challenge') {
     setPartnerBusy(action); setPartnerError(null)
@@ -72,97 +74,104 @@ export function ThreadPage({ id, me }: { id: string; me: MeDTO }) {
 
   return (
     <div class="thread">
-      <p class="crumb"><a href="#/ideas">← Ideas</a></p>
+      <p class="crumb"><a href="#/ideas">‹ Ideas</a></p>
       <header class="thread-head">
         {renaming === null ? (
-          <h1 class="page-title">{t.title}{t.status === 'archived' && <span class="pill">Archived</span>}</h1>
+          <div>
+            <h1 class="page-title">{t.title}{archived && <span class="pill">Archived</span>}</h1>
+            <SyncBadge sync={t.sync} />
+          </div>
         ) : (
-          <form class="row" onSubmit={async e => { e.preventDefault(); await api().updateThread(id, { title: renaming }); setRenaming(null); reload() }}>
+          <form class="row" onSubmit={async e => { e.preventDefault(); if (renaming.trim()) await api().updateThread(id, { title: renaming }); setRenaming(null); reload() }}>
             <label for="rename" class="sr-only">Idea name</label>
-            <input id="rename" class="input input-lg" value={renaming} onInput={e => setRenaming((e.target as HTMLInputElement).value)} />
-            <Button type="submit" kind="primary">Save</Button>
-            <button type="button" class="link" onClick={() => setRenaming(null)}>Cancel</button>
+            <input id="rename" class="input input-lg" value={renaming} autoFocus onInput={e => setRenaming((e.target as HTMLInputElement).value)}
+              onKeyDown={e => { if (e.key === 'Escape') setRenaming(null) }} />
+            <Button type="submit" kind="primary">Save name</Button>
           </form>
         )}
-        <div class="row head-actions">
-          <SyncBadge sync={t.sync} />
-          {!t.isInbox && renaming === null && <button class="link" onClick={() => setRenaming(t.title)}>Rename</button>}
-          {!t.isInbox && <button class="link" onClick={async () => { await api().updateThread(id, { status: t.status === 'archived' ? 'active' : 'archived' }); reload(); toast(t.status === 'archived' ? 'Unarchived' : 'Archived') }}>{t.status === 'archived' ? 'Unarchive' : 'Archive'}</button>}
-        </div>
+        {renaming === null && (
+          <Menu label="Idea options" items={[
+            { label: 'Rename', onSelect: () => setRenaming(t.title) },
+            { label: archived ? 'Unarchive' : 'Archive', onSelect: async () => { await api().updateThread(id, { status: archived ? 'active' : 'archived' }); reload(); toast(archived ? 'Unarchived' : 'Archived') } },
+          ]} />
+        )}
       </header>
 
-      {!t.isInbox && (
-        <Section title="Where you left off" id="resume">
+      {(
+        <section aria-label="Where you left off">
           <ResumeCardView card={t.resume} />
-        </Section>
-      )}
-
-      {!t.isInbox && (
-        <Section title="Current understanding" id="summary" aside={t.summaryStatus === 'updating' ? <span class="muted" role="status">Updating…</span> : t.summaryStatus === 'failed' ? <span class="warn">Update failed; will retry</span> : null}>
-          {t.summary ? <p class="summary">{t.summary}</p> : <p class="muted">Appears after the first thought is processed.</p>}
-          {t.summaryHistory.length > 1 && (
-            <details class="history">
-              <summary>Earlier understanding ({t.summaryHistory.length - 1} earlier version{t.summaryHistory.length > 2 ? 's' : ''})</summary>
-              <ol>
-                {t.summaryHistory.slice(1).map(v => (
-                  <li key={v.version}><span class="muted small">v{v.version} · {formatDate(v.createdAt, me.timeZone)} · {v.provider} · from {v.sourceCaptureIds.length} capture(s)</span><p>{v.summary}</p></li>
-                ))}
-              </ol>
+          {t.summary && <p class="summary">{t.summary}</p>}
+          {t.summaryStatus === 'updating' && <p class="muted small" role="status">Updating the summary…</p>}
+          {t.summaryStatus === 'failed' && <p class="warn small">The summary update failed and will retry.</p>}
+          {t.summary && (
+            <details class="history fold">
+              <summary>About this summary</summary>
+              <p class="muted small" style="margin-top:.5rem">Written by {me.integrations.ai.label} from your captures. It may be imperfect; your original words are kept below.</p>
+              {t.summaryHistory.length > 1 && (
+                <ol>
+                  {t.summaryHistory.slice(1).map(v => (
+                    <li key={v.version}><span class="muted small">Version {v.version}, {formatDate(v.createdAt, me.timeZone)}, from {v.sourceCaptureIds.length} capture{v.sourceCaptureIds.length === 1 ? '' : 's'}</span><p>{v.summary}</p></li>
+                  ))}
+                </ol>
+              )}
             </details>
           )}
-          <p class="muted small">Summaries are generated by {me.integrations.ai.label} from your captures and may be imperfect. Your original words are always kept below.</p>
+        </section>
+      )}
+
+      {(
+        <Section title="Actionable items" id="decisions" aside={decision === null ? <button class="link" onClick={() => setDecision('')}>Add</button> : null}>
+          {t.decisions.length === 0 && decision === null && <p class="muted">Nothing to act on yet. Anything you say you could do shows up here.</p>}
+          <ul class="items">
+            {t.decisions.map(d => (
+              <li key={d.id} class={d.supersededById ? 'superseded' : ''}>
+                <span class="item-main">
+                  <span class="item-text">{d.text}</span>
+                  <span class="muted small">
+                    {d.origin === 'user-capture' ? 'You said' : d.origin === 'promoted-suggestion' ? 'You adopted an AI suggestion' : 'You added this'}
+                    {d.evidenceQuote ? `: “${d.evidenceQuote}”` : ''}{d.supersededById ? ' (superseded)' : ''}
+                  </span>
+                </span>
+              </li>
+            ))}
+          </ul>
+          {decision !== null && (
+            <form class="row add-line" onSubmit={async e => { e.preventDefault(); if (decision.trim()) { await api().addDecision(id, decision); reload() } setDecision(null) }}>
+              <label for="add-decision" class="sr-only">Actionable item</label>
+              <input id="add-decision" class="input" placeholder="Something to do" value={decision} autoFocus onInput={e => setDecision((e.target as HTMLInputElement).value)}
+                onKeyDown={e => { if (e.key === 'Escape') setDecision(null) }} />
+              <Button type="submit" kind="primary">Add item</Button>
+            </form>
+          )}
         </Section>
       )}
 
-      {!t.isInbox && (
-        <div class="two-col">
-          <Section title="Decisions" id="decisions">
-            {t.decisions.length === 0 && <p class="muted">Nothing decided yet. Tentative ideas (“maybe…”) stay in the summary until you commit.</p>}
-            <ul class="items">
-              {t.decisions.map(d => (
-                <li key={d.id} class={d.supersededById ? 'superseded' : ''}>
-                  <span>{d.text}</span>
-                  <span class="muted small">
-                    {d.origin === 'user-capture' ? 'You said' : d.origin === 'promoted-suggestion' ? 'Adopted from an AI suggestion by you' : 'Added by you'}
-                    {d.evidenceQuote ? `: “${d.evidenceQuote}”` : ''}{d.supersededById ? ' · superseded' : ''}
-                  </span>
-                </li>
-              ))}
-            </ul>
-            <form class="row" onSubmit={async e => { e.preventDefault(); if (!decision.trim()) return; await api().addDecision(id, decision); setDecision(''); reload() }}>
-              <label for="add-decision" class="sr-only">Record a decision</label>
-              <input id="add-decision" class="input" placeholder="Record a decision yourself" value={decision} onInput={e => setDecision((e.target as HTMLInputElement).value)} />
-              <Button type="submit">Add</Button>
-            </form>
-          </Section>
-          <Section title="Open questions" id="questions">
-            {t.openQuestions.length === 0 && <p class="muted">No open questions. Questions you ask out loud are collected here.</p>}
-            <ul class="items">
-              {t.openQuestions.map(q => (
-                <li key={q.id} class={q.status === 'resolved' ? 'superseded' : ''}>
-                  <span>{q.text}</span>
-                  <span class="row small">
-                    <button class="link" onClick={async () => { await api().setQuestion(q.id, q.status === 'open' ? 'resolved' : 'open'); reload() }}>{q.status === 'open' ? 'Mark resolved' : 'Reopen'}</button>
-                    {q.status === 'open' && <button class="link" onClick={async () => { await api().research(id, q.text); reload(); toast('Research started') }}>Research this</button>}
-                  </span>
-                </li>
-              ))}
-            </ul>
-          </Section>
-        </div>
+      {t.openQuestions.length > 0 && (
+        <Section title="Open questions" id="questions">
+          <ul class="items">
+            {t.openQuestions.map(q => (
+              <li key={q.id} class={q.status === 'resolved' ? 'superseded' : ''}>
+                <span class="item-main"><span class="item-text">{q.text}</span></span>
+                <span class="item-actions">
+                  {q.status === 'open' && canResearch && <button class="link" onClick={async () => { await api().research(id, q.text); reload(); toast('Research started') }}>Research</button>}
+                  <button class="link" onClick={async () => { await api().setQuestion(q.id, q.status === 'open' ? 'resolved' : 'open'); reload() }}>{q.status === 'open' ? 'Resolve' : 'Reopen'}</button>
+                </span>
+              </li>
+            ))}
+          </ul>
+        </Section>
       )}
 
-      {!t.isInbox && (
+      {t.captures.length > 0 && (
         <Section title="Thinking partner" id="partner">
-          <p class="muted">Ask for one grounded extension or one challenge. Suggestions stay suggestions until you decide.</p>
           <div class="row">
-            <Button disabled={!!partnerBusy || t.captures.length === 0} onClick={() => runPartner('build')}>{partnerBusy === 'build' ? 'Thinking…' : 'Build on this'}</Button>
-            <Button disabled={!!partnerBusy || t.captures.length === 0} onClick={() => runPartner('challenge')}>{partnerBusy === 'challenge' ? 'Thinking…' : 'Challenge this'}</Button>
+            <Button disabled={!!partnerBusy} onClick={() => runPartner('build')}>{partnerBusy === 'build' ? 'Thinking…' : 'Build on this'}</Button>
+            <Button disabled={!!partnerBusy} onClick={() => runPartner('challenge')}>{partnerBusy === 'challenge' ? 'Thinking…' : 'Challenge this'}</Button>
           </div>
           {partnerError && <ErrorNote error={partnerError} />}
           {proposed.map(s => <Suggestion key={s.id} s={s} onChange={reload} toast={toast} />)}
           {others.length > 0 && (
-            <details class="history" open={proposed.length === 0}>
+            <details class="history fold" open={proposed.length === 0} style="margin-top:1rem">
               <summary>Earlier suggestions ({others.length})</summary>
               {others.map(s => <Suggestion key={s.id} s={s} onChange={reload} toast={toast} />)}
             </details>
@@ -170,20 +179,21 @@ export function ThreadPage({ id, me }: { id: string; me: MeDTO }) {
         </Section>
       )}
 
-      {!t.isInbox && (
-        <Section title="Research" id="research" aside={<span class="muted small">{me.integrations.research.label}</span>}>
-          {!me.integrations.research.connected && <p class="muted">{me.integrations.research.detail}</p>}
-          <form class="row" onSubmit={async e => { e.preventDefault(); if (!question.trim()) return; await api().research(id, question); setQuestion(''); reload() }}>
-            <label for="rq" class="sr-only">Question to research</label>
-            <input id="rq" class="input" placeholder="Ask a question to research" value={question} onInput={e => setQuestion((e.target as HTMLInputElement).value)} />
-            <Button type="submit">Research</Button>
-          </form>
+      {(canResearch || t.research.length > 0) && (
+        <Section title="Research" id="research">
+          {canResearch && (
+            <form class="row" onSubmit={async e => { e.preventDefault(); if (!question.trim()) return; await api().research(id, question); setQuestion(''); reload() }}>
+              <label for="rq" class="sr-only">Question to research</label>
+              <input id="rq" class="input" placeholder="Ask a question to research on the web" value={question} onInput={e => setQuestion((e.target as HTMLInputElement).value)} />
+              {question.trim() && <Button type="submit" kind="primary">Research</Button>}
+            </form>
+          )}
           {t.research.map(r => <Research key={r.id} r={r} />)}
         </Section>
       )}
 
-      <Section title="Capture history" id="history" aside={<span class="muted small">{t.captures.length} capture{t.captures.length === 1 ? '' : 's'}, oldest first</span>}>
-        {t.captures.length === 0 && <Empty title="No thoughts yet."><p>On the glasses: <em>Ideas → {t.title} → Add a thought</em>.</p></Empty>}
+      <Section title="Everything you said" id="history">
+        {t.captures.length === 0 && <p class="muted">No thoughts yet. On the glasses: Ideas, then {t.title}, then Add a thought.</p>}
         <div class="timeline">
           {t.captures.map(c => <CaptureItem key={c.id} c={c} threads={threads ?? undefined} onChange={reload} />)}
         </div>
@@ -195,28 +205,33 @@ export function ThreadPage({ id, me }: { id: string; me: MeDTO }) {
   )
 }
 
+const STATUS_LABEL: Record<SuggestionDTO['status'], string> = {
+  proposed: '', candidate: 'saved as candidate', rejected: 'rejected', dismissed: 'dismissed', adopted: 'added to your items',
+}
+
 function Suggestion({ s, onChange, toast }: { s: SuggestionDTO; onChange: () => void; toast: (m: string) => void }) {
   const [confirm, setConfirm] = useState(false)
-  const label = { proposed: 'Proposed', candidate: 'Saved as candidate', rejected: 'Rejected', dismissed: 'Dismissed', adopted: 'Adopted as your decision' }[s.status]
+  const set = (status: 'candidate' | 'rejected') => async () => { await api().setSuggestion(s.id, status); onChange() }
   return (
     <article class={`suggestion s-${s.status}`}>
-      <header class="row"><span class="pill">{s.action === 'challenge' ? 'Challenge' : 'Build on'}</span><span class="muted small">AI suggestion · {s.provider} · {label}</span></header>
+      <header>{s.action === 'challenge' ? 'Challenge' : 'Build on'} from {s.provider}{STATUS_LABEL[s.status] ? `, ${STATUS_LABEL[s.status]}` : ''}</header>
       <p class="suggestion-text">{s.text}</p>
-      {s.detail && <p class="muted">{s.detail}</p>}
-      {s.status !== 'adopted' && (
+      {s.detail && <p class="detail">{s.detail}</p>}
+      {s.status !== 'adopted' && (confirm ? (
         <div class="row">
-          {s.status !== 'candidate' && <Button onClick={async () => { await api().setSuggestion(s.id, 'candidate'); onChange(); toast('Saved as a candidate. It is still a suggestion.') }}>Save as candidate</Button>}
-          {s.status !== 'rejected' && <Button kind="quiet" onClick={async () => { await api().setSuggestion(s.id, 'rejected'); onChange() }}>Reject</Button>}
-          {s.status === 'proposed' && <Button kind="quiet" onClick={async () => { await api().setSuggestion(s.id, 'dismissed'); onChange() }}>Dismiss</Button>}
-          {!confirm ? <button class="link" onClick={() => setConfirm(true)}>Make it a decision…</button> : (
-            <span class="confirm row">
-              <span>Record this as <strong>your decision</strong>?</span>
-              <Button kind="primary" onClick={async () => { await api().adoptSuggestion(s.id); setConfirm(false); onChange(); toast('Recorded as your decision.') }}>Yes, it's my decision</Button>
-              <button class="link" onClick={() => setConfirm(false)}>No</button>
-            </span>
-          )}
+          <span class="small">Add this to your actionable items?</span>
+          <Button kind="primary" onClick={async () => { await api().adoptSuggestion(s.id); setConfirm(false); onChange(); toast('Added to your actionable items') }}>Yes, add it</Button>
+          <button class="link" onClick={() => setConfirm(false)}>Cancel</button>
         </div>
-      )}
+      ) : (
+        <div class="row">
+          {s.status === 'proposed' && <Button onClick={async () => { await set('candidate')(); toast('Saved as a candidate. It is still a suggestion.') }}>Save as candidate</Button>}
+          {s.status === 'candidate' && <Button onClick={() => setConfirm(true)}>Add to my items</Button>}
+          {s.status !== 'rejected' && <Button kind="quiet" onClick={set('rejected')}>Reject</Button>}
+          {s.status === 'proposed' && <button class="link" onClick={() => setConfirm(true)}>Add to my items</button>}
+          {s.status === 'rejected' && <button class="link" onClick={set('candidate')}>Keep as candidate after all</button>}
+        </div>
+      ))}
     </article>
   )
 }
@@ -239,7 +254,7 @@ function Research({ r }: { r: ResearchDTO }) {
             ))}
           </ul>
           {r.sources.length > 0 && (
-            <details><summary>Sources ({r.sources.length})</summary>
+            <details class="fold"><summary>Sources ({r.sources.length})</summary>
               <ol class="sources">{r.sources.map(s => <li key={s.url}><a href={s.url} target="_blank" rel="noopener noreferrer">{s.title ?? s.url}</a></li>)}</ol>
             </details>
           )}

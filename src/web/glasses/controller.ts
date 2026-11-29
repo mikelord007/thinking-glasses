@@ -1,4 +1,4 @@
-import type { Destination, InputSource, JournalMode, ResearchDTO, ResumeCard, SuggestionDTO, ThreadDTO } from '../../shared/types'
+import type { Destination, InputSource, JournalMode, ResumeCard, SuggestionDTO, ThreadDTO } from '../../shared/types'
 import { glance } from '../../shared/glassesText'
 import { formatDuration, formatLocalDateShort, localDateOf } from '../../shared/time'
 import type { Api } from '../api'
@@ -13,33 +13,38 @@ import { ChunkUploader } from './recorder'
  *   double-tap     - back; on the recording screen: ask to discard; on Home: system exit dialog
  *   long press     - not required for anything (the OS may claim it for its menu)
  * Contextual menu (if the Even app supports it): Home, Where did I leave off?
+ *
+ * Display rule: unlit pixels are see-through, so every screen shows only what is needed to act.
+ * No app name, no headers that repeat the obvious, at most two or three options.
  */
 
 type Dest =
   | { kind: 'journal'; mode: JournalMode; prompt?: string | null }
   | { kind: 'thread'; thread: ThreadDTO }
-  | { kind: 'inbox' }
-  | { kind: 'thread-title' }
+  | { kind: 'new-thread' } // the first thought of a new idea; the server names the idea from what was said
+
+/** The one extra option offered on an idea, chosen from its state. */
+type Second = 'resume' | 'challenge' | 'build' | null
+const SECOND_LABEL: Record<Exclude<Second, null>, string> = { resume: 'Where did I leave off?', challenge: 'Challenge this', build: 'Build on this' }
 
 type View =
   | { name: 'home' }
   | { name: 'journal' }
-  | { name: 'prompts'; prompts: string[]; note: string | null }
   | { name: 'ideas'; threads: ThreadDTO[] }
-  | { name: 'thread'; thread: ThreadDTO; note?: string }
+  | { name: 'thread'; thread: ThreadDTO; second: Second; items: string[]; note?: string }
+  | { name: 'items'; thread: ThreadDTO; items: string[] }
   | { name: 'resume'; thread: ThreadDTO; card: ResumeCard }
-  | { name: 'working'; title: string; text: string }
+  | { name: 'working'; text: string }
   | { name: 'suggestion'; thread: ThreadDTO; suggestion: SuggestionDTO }
-  | { name: 'researchPick'; thread: ThreadDTO; questions: string[] }
-  | { name: 'researchResult'; thread: ThreadDTO; research: ResearchDTO }
   | { name: 'recording'; dest: Dest; label: string; confirmCancel: boolean }
   | { name: 'saving'; dest: Dest; label: string }
   | { name: 'saved'; dest: Dest; label: string; captureId: string; line: string; followUp: string | null }
   | { name: 'message'; title: string; text: string; back: View }
   | { name: 'error'; text: string; retry: (() => void) | null; back: View }
 
-const MAX_MS: Record<Dest['kind'], number> = { journal: 15 * 60_000, thread: 5 * 60_000, inbox: 5 * 60_000, 'thread-title': 15_000 }
+const MAX_MS: Record<Dest['kind'], number> = { journal: 15 * 60_000, thread: 5 * 60_000, 'new-thread': 5 * 60_000 }
 const MENU = { home: 1, resume: 2 }
+const short = (s: string, n = 30) => (s.length > n ? s.slice(0, n - 3).trimEnd() + '...' : s)
 
 export interface ControllerOptions {
   demo: boolean
@@ -68,6 +73,8 @@ export class GlassesController {
     this.disposers.push(this.p.onAudio(pcm => this.rec?.uploader.push(pcm)))
     this.disposers.push(this.p.onLifecycle(e => { void this.onLifecycle(e) }))
     await this.go({ name: 'home' }, false)
+    // Warm today's calendar labels so Journal opens with them already shortened.
+    void this.api.prompts(this.opts.timeZone).catch(() => undefined)
   }
 
   dispose() { this.disposers.forEach(d => d()); if (this.rec?.timer) clearInterval(this.rec.timer) }
@@ -79,61 +86,58 @@ export class GlassesController {
 
   private today() { return formatLocalDateShort(localDateOf(this.opts.now(), this.opts.timeZone)) }
 
+  /** Today's calendar as a few words, e.g. "GrowthX Marketing, API workshop". Empty without a calendar. */
+  private recapLine(maxLines = 2): string {
+    if (!this.recap.length) return ''
+    return glance(this.recap.map(r => r.short).join(', ') + (this.recapSimulated ? ' (demo calendar)' : ''), maxLines, 52)
+  }
+
   private screenFor(v: View): Screen {
-    const demo = this.opts.demo ? ' [demo]' : ''
     const menu = [{ id: MENU.home, name: 'Home' }]
     switch (v.name) {
-      case 'home': return { header: `Thinking Glasses${demo}`, list: ['Journal', 'Ideas', 'Quick capture (Inbox)'], menu }
-      case 'journal': return { header: `Journal - ${this.today()}`, list: ['Just listen', 'Help me reflect', "Today's prompts"], menu }
-      case 'prompts': return { header: "Today's prompts", body: [...v.prompts.map(p => `- ${p}`), v.note ?? ''].filter(Boolean).join('\n'), list: ['Record (just listen)', 'Record with reflection'], menu }
-      case 'ideas': return { header: 'Ideas', list: ['+ New idea (say its name)', 'Inbox (quick capture)', ...v.threads.filter(t => !t.isInbox).slice(0, 8).map(t => t.title)], menu }
+      // Demo mode is always labelled; otherwise Home is just the two choices.
+      case 'home': return { header: this.opts.demo ? 'Demo' : '', list: ['Journal', 'Ideas'], menu }
+      case 'journal': {
+        const recap = this.recapLine()
+        // The streak is shown here and nowhere else, and only once there is one.
+        return { header: this.today(), ...(this.streak > 0 ? { corner: `\u2605 ${this.streak}` } : {}), ...(recap ? { body: recap } : {}), list: ['Just listen', 'Help me reflect'], menu }
+      }
+      case 'ideas': return { header: '', list: ['+ New idea', ...v.threads.slice(0, 8).map(t => short(t.title))], menu }
       case 'thread': return {
-        header: v.thread.title,
+        header: short(v.thread.title, 44),
         ...(v.note ? { body: v.note } : {}),
-        list: ['Add a thought', 'Where did I leave off?', 'Challenge this', 'Build on this', 'Research a question'],
+        list: this.threadOptions(v).map(o => o.label),
         menu: [...menu, { id: MENU.resume, name: 'Where did I leave off?' }],
       }
+      // Everything the user said they could do in this idea. Plain text: the firmware scrolls it when it is long.
+      case 'items': return { header: 'Actionable items', body: v.items.map(t => glance(`- ${t}`, 2, 52)).join('\n'), menu }
       case 'resume': return {
-        header: v.card.title,
+        header: short(v.card.title, 44),
         body: [
-          `Decided: ${v.card.decided ?? '(nothing decided yet)'}`,
+          `To do: ${v.card.decided ?? '(nothing yet)'}`,
           `Open: ${v.card.open ?? '(no open question)'}`,
           `Latest: ${v.card.latest ?? '(no captures yet)'}`,
-          v.card.meta,
         ].map(l => glance(l, 2, 52)).join('\n'),
-        list: ['Add a thought', 'Back'], menu,
+        list: ['Add a thought'], menu,
       }
-      case 'working': return { header: v.title, body: v.text }
+      case 'working': return { header: '', body: v.text }
       case 'suggestion': return {
-        header: `AI suggestion - ${v.suggestion.action === 'challenge' ? 'Challenge' : 'Build on'}`,
-        body: glance(v.suggestion.text, 4, 52) + '\n(a suggestion, not a decision)',
-        list: ['Save as candidate', 'Dismiss', 'Respond (record)'], menu,
-      }
-      case 'researchPick': return v.questions.length
-        ? { header: 'Research which question?', list: v.questions.slice(0, 6), menu }
-        : { header: 'Research', body: 'No open questions in this idea yet.\nAdd one by voice ("When should...?") or in the app.\n\ndouble-tap: back', menu }
-      case 'researchResult': {
-        const r = v.research
-        const text = r.status === 'done'
-          ? `${glance(r.takeaway ?? '', 4, 52)}\n${r.sources.length} source${r.sources.length === 1 ? '' : 's'} - details in the app`
-          : r.status === 'unavailable' ? glance(`Research unavailable: ${r.error ?? ''}`, 5, 52)
-            : r.status === 'failed' ? glance(`Research failed: ${r.error ?? 'unknown error'}. Try again later.`, 5, 52)
-              : 'Researching... (this can take a minute)'
-        return { header: `Research: ${r.question}`, body: text + '\n\ndouble-tap: back', menu }
+        // Always labelled as the AI's suggestion, never shown as the user's decision.
+        header: 'AI suggestion',
+        body: glance(v.suggestion.text, 4, 52),
+        list: ['Save', 'Dismiss', 'Respond'], menu,
       }
       case 'recording': {
-        if (v.confirmCancel) return { header: v.label, body: 'Discard this recording?\n\ndouble-tap: discard\ntap: keep recording' }
-        return { header: v.label, body: this.recordingBody() }
+        if (v.confirmCancel) return { header: '', body: 'Discard this recording?\ntap: keep   double-tap: discard' }
+        return { header: '', body: this.recordingBody() }
       }
-      case 'saving': return { header: v.label, body: 'Saving...' }
+      case 'saving': return { header: '', body: 'Saving...' }
       case 'saved': {
-        const list = v.dest.kind === 'journal'
-          ? (v.dest.mode === 'reflect' && v.followUp ? ['Done', 'Answer it'] : ['Done', 'Add more'])
-          : v.dest.kind === 'thread' ? ['Done', 'Add another thought', 'Challenge this', 'Build on this'] : ['Done', 'Add another']
-        return { header: v.label, body: this.savedBody(v), list, menu }
+        const list = v.dest.kind === 'journal' && v.dest.mode === 'reflect' && v.followUp ? ['Done', 'Answer it'] : ['Done', 'Add more']
+        return { header: short(v.label, 44), body: this.savedBody(v), list, menu }
       }
-      case 'message': return { header: v.title, body: v.text + '\n\ndouble-tap: back', menu }
-      case 'error': return { header: 'Something went wrong', body: v.text, list: v.retry ? ['Retry', 'Home'] : ['Home'] }
+      case 'message': return { header: '', body: v.text, menu }
+      case 'error': return { header: '', body: v.text, list: v.retry ? ['Retry', 'Home'] : ['Home'] }
     }
   }
 
@@ -141,10 +145,10 @@ export class GlassesController {
     if (!this.rec) return ''
     const ms = this.opts.demo && this.rec.uploader.bytes === 0 ? Date.now() - this.rec.startedAt : (this.rec.uploader.bytes / 32000) * 1000
     const d = this.rec.dest
-    const mode = d.kind === 'journal' ? (d.mode === 'reflect' ? 'help me reflect' : 'just listen') : d.kind === 'thread-title' ? 'say a short name' : 'idea capture'
-    const src = this.opts.demo ? 'Demo: scripted line' : this.p.micLabel(this.rec.source === 'phone' ? 'phone' : 'glasses')
-    const prompt = d.kind === 'journal' && d.prompt ? `${glance(d.prompt, 2, 52)}\n` : ''
-    return `${prompt}* REC  ${formatDuration(ms)}\n${src} - ${mode}\n\ntap: stop & save\ndouble-tap: cancel`
+    // One line of context (what you are adding to), then the indicator. The source is named whenever it is not the glasses mic.
+    const context = d.kind === 'journal' ? (d.prompt ? glance(d.prompt, 3, 52) : this.recapLine(1)) : d.kind === 'thread' ? short(d.thread.title, 44) : ''
+    const src = this.opts.demo ? ' (demo script)' : this.rec.source === 'phone' ? ' (phone mic)' : ''
+    return `${context ? context + '\n' : ''}REC ${formatDuration(ms)}${src}\ntap: save   double-tap: cancel`
   }
 
   private savedBody(v: Extract<View, { name: 'saved' }>): string {
@@ -176,9 +180,10 @@ export class GlassesController {
   private async refreshAndGo(v: View) {
     try {
       if (v.name === 'ideas') v = { name: 'ideas', threads: await this.api.threads() }
+      if (v.name === 'journal') this.streak = (await this.api.journalStreak(this.opts.timeZone)).days // an entry just saved may have extended it
       if (v.name === 'thread') {
         const cur = v.thread
-        v = { name: 'thread', thread: (await this.api.threads()).find(t => t.id === cur.id) ?? cur } // drop stale notes
+        v = await this.threadView((await this.api.threads()).find(t => t.id === cur.id) ?? cur) // drop stale notes
       }
     } catch { /* show cached */ }
     this.view = v
@@ -211,57 +216,40 @@ export class GlassesController {
     const v = this.view
     switch (v.name) {
       case 'home':
-        if (i === 0) return this.go({ name: 'journal' })
+        if (i === 0) return this.openJournal()
         if (i === 1) return this.openIdeas()
-        if (i === 2) return this.startRecording({ kind: 'inbox' })
         return
       case 'journal':
         if (i === 0) return this.startRecording({ kind: 'journal', mode: 'listen' })
-        if (i === 1) return this.startRecording({ kind: 'journal', mode: 'reflect', prompt: await this.firstPrompt() })
-        if (i === 2) return this.openPrompts()
+        if (i === 1) return this.startReflect()
         return
-      case 'prompts':
-        return this.startRecording({ kind: 'journal', mode: i === 1 ? 'reflect' : 'listen', prompt: i === 1 ? v.prompts[0] : null })
       case 'ideas': {
-        if (i === 0) return this.startRecording({ kind: 'thread-title' })
-        if (i === 1) return this.startRecording({ kind: 'inbox' })
-        const t = v.threads.filter(x => !x.isInbox)[i - 2]
-        if (t) return this.go({ name: 'thread', thread: t })
+        // A new idea starts recording straight away; it is named afterwards from what was said.
+        if (i === 0) return this.startRecording({ kind: 'new-thread' })
+        const t = v.threads[i - 1]
+        if (t) return this.go(await this.threadView(t))
         return
       }
       case 'thread':
-        if (i === 0) return this.startRecording({ kind: 'thread', thread: v.thread })
-        if (i === 1) return this.resume(v.thread)
-        if (i === 2) return this.partner(v.thread, 'challenge')
-        if (i === 3) return this.partner(v.thread, 'build')
-        if (i === 4) return this.researchPick(v.thread)
-        return
+        return this.threadOptions(v)[i]?.run()
       case 'resume':
         if (i === 0) return this.startRecording({ kind: 'thread', thread: v.thread })
-        return this.back()
+        return
       case 'suggestion': {
         if (i === 0 || i === 1) {
           try {
             await this.api.setSuggestion(v.suggestion.id, i === 0 ? 'candidate' : 'dismissed')
           } catch (err) { return this.fail(err, () => void this.choose(i)) }
-          return this.go({ name: 'thread', thread: v.thread, note: i === 0 ? 'Saved as a candidate (still a suggestion, not a decision).' : 'Dismissed.' })
+          return this.go({ ...(await this.threadView(v.thread)), note: i === 0 ? 'Saved as a candidate, not one of your items.' : 'Dismissed.' } as View)
         }
         if (i === 2) return this.startRecording({ kind: 'thread', thread: v.thread }, v.suggestion.id)
         return
       }
-      case 'researchPick':
-        if (v.questions[i]) return this.runResearch(v.thread, v.questions[i])
-        return
       case 'saved': {
         if (i === 0) { this.pollToken++; return this.back() }
         const d = v.dest
         if (d.kind === 'journal') return this.startRecording({ kind: 'journal', mode: d.mode, prompt: d.mode === 'reflect' ? v.followUp : null })
-        if (d.kind === 'thread') {
-          if (i === 1) return this.startRecording(d)
-          if (i === 2) return this.partner(d.thread, 'challenge')
-          if (i === 3) return this.partner(d.thread, 'build')
-        }
-        if (d.kind === 'inbox') return this.startRecording(d)
+        if (d.kind === 'thread') return this.startRecording(d)
         return
       }
       case 'error':
@@ -298,21 +286,71 @@ export class GlassesController {
     try { await this.go({ name: 'ideas', threads: await this.api.threads() }) } catch (e) { await this.fail(e, () => void this.openIdeas()) }
   }
 
-  private async promptsData() {
-    const r = await this.api.prompts(this.opts.timeZone)
-    const note = r.status === 'simulated' ? '(simulated calendar - demo)' : r.status === 'unavailable' ? '(calendar unavailable)' : r.status === 'not-connected' ? '' : null
-    return { prompts: r.prompts.map(p => p.text), note }
+  /** The options on an idea, in order: add a thought, one option picked from its state, and its actionable items if it has any. */
+  private threadOptions(v: Extract<View, { name: 'thread' }>): { label: string; run: () => Promise<unknown> }[] {
+    const second = v.second
+    return [
+      { label: 'Add a thought', run: () => this.startRecording({ kind: 'thread', thread: v.thread }) },
+      ...(second ? [{ label: SECOND_LABEL[second], run: () => (second === 'resume' ? this.resume(v.thread) : this.partner(v.thread, second)) }] : []),
+      ...(v.items.length ? [{ label: 'Actionable items', run: () => this.go({ name: 'items', thread: v.thread, items: v.items }) }] : []),
+    ]
   }
 
-  private async firstPrompt(): Promise<string | null> {
-    try { return (await this.promptsData()).prompts[0] ?? null } catch { return 'Which part of today is still on your mind?' }
+  /**
+   * An idea offers "Add a thought" plus one more option, picked from its state:
+   * not touched today -> where you left off; touched today with actionable items -> challenge it; otherwise build on it.
+   * Its actionable items (newest first) are listed behind a third option when there are any.
+   */
+  private async threadView(t: ThreadDTO): Promise<View> {
+    let second: Second = null
+    let items: string[] = []
+    if (t.captureCount > 0) {
+      try {
+        items = (await this.api.thread(t.id)).decisions.filter(d => !d.supersededAt).sort((a, b) => b.createdAt.localeCompare(a.createdAt)).map(d => d.text)
+      } catch { /* show the idea without its items */ }
+      const today = localDateOf(this.opts.now(), this.opts.timeZone)
+      if (!t.lastCaptureAt || localDateOf(t.lastCaptureAt, this.opts.timeZone) !== today) second = 'resume'
+      else second = items.length ? 'challenge' : 'build'
+    }
+    return { name: 'thread', thread: t, second, items }
   }
 
-  private async openPrompts() {
+  /** Today's calendar events, when a calendar is connected: the full prompt and a short label for the display. */
+  private recap: { text: string; short: string }[] = []
+  private recapSimulated = false
+  /** Consecutive days with a journal entry. */
+  private streak = 0
+
+  /** Open Journal with today's calendar recap. Journaling never waits long for, or depends on, the calendar. */
+  private async openJournal() {
+    this.recap = []; this.recapSimulated = false
+    const streak = this.api.journalStreak(this.opts.timeZone).then(s => { this.streak = s.days }).catch(() => { this.streak = 0 })
     try {
-      const d = await this.promptsData()
-      await this.go({ name: 'prompts', prompts: d.prompts, note: d.note })
-    } catch (e) { await this.fail(e, () => void this.openPrompts()) }
+      const [r] = await Promise.race([
+        Promise.all([this.api.prompts(this.opts.timeZone), streak]),
+        new Promise<[null]>(res => setTimeout(() => res([null]), 2500)),
+      ])
+      if (r && (r.status === 'ok' || r.status === 'simulated')) {
+        this.recap = r.prompts.filter(p => p.source === 'calendar').map(p => ({ text: p.text, short: p.short ?? p.text }))
+        this.recapSimulated = r.status === 'simulated'
+      }
+    } catch { /* fall through to the plain journal menu */ }
+    await this.go({ name: 'journal' })
+  }
+
+  /**
+   * "Help me reflect" opens with one question: a specific one about something on today's calendar when a
+   * calendar is connected, otherwise a general one. It is usually ready already; if not, say so while waiting.
+   */
+  private async startReflect() {
+    const fallback = 'Which part of today is still on your mind?'
+    const pending = this.api.reflectPrompt(this.opts.timeZone).then(r => r.question).catch(() => fallback)
+    let q = await Promise.race([pending, new Promise<null>(res => setTimeout(() => res(null), 400))])
+    if (q === null) {
+      await this.go({ name: 'working', text: 'Finding a question...' })
+      q = await pending
+    }
+    return this.startRecording({ kind: 'journal', mode: 'reflect', prompt: q })
   }
 
   private async resume(t: ThreadDTO) {
@@ -323,40 +361,19 @@ export class GlassesController {
   }
 
   private async partner(t: ThreadDTO, action: 'build' | 'challenge') {
-    await this.go({ name: 'working', title: action === 'challenge' ? 'Challenge this' : 'Build on this', text: 'Thinking...' })
+    await this.go({ name: 'working', text: 'Thinking...' })
     try {
       const s = await this.api.partner(t.id, action)
       await this.go({ name: 'suggestion', thread: t, suggestion: s })
     } catch (e) {
-      await this.go({ name: 'message', title: 'Thinking partner', text: glance(e instanceof Error ? e.message : String(e), 4, 52), back: { name: 'thread', thread: t } })
+      await this.go({ name: 'message', title: 'Thinking partner', text: glance(e instanceof Error ? e.message : String(e), 4, 52), back: await this.threadView(t) })
     }
-  }
-
-  private async researchPick(t: ThreadDTO) {
-    try {
-      const d = await this.api.thread(t.id)
-      await this.go({ name: 'researchPick', thread: t, questions: d.openQuestions.filter(q => q.status === 'open').map(q => q.text) })
-    } catch (e) { await this.fail(e, () => void this.researchPick(t)) }
-  }
-
-  private async runResearch(t: ThreadDTO, q: string) {
-    try {
-      let r = await this.api.research(t.id, q)
-      await this.go({ name: 'researchResult', thread: t, research: r })
-      const token = ++this.pollToken
-      for (let i = 0; i < 40 && (r.status === 'queued' || r.status === 'running'); i++) {
-        await new Promise(res => setTimeout(res, this.opts.pollMs ?? 3000))
-        if (token !== this.pollToken || this.view.name !== 'researchResult') return
-        r = await this.api.researchStatus(r.id)
-      }
-      if (this.view.name === 'researchResult') await this.go({ name: 'researchResult', thread: t, research: r }, false)
-    } catch (e) { await this.fail(e, () => void this.runResearch(t, q)) }
   }
 
   private destination(d: Dest): Destination {
     if (d.kind === 'journal') return { kind: 'journal', mode: d.mode }
     if (d.kind === 'thread') return { kind: 'thread', threadId: d.thread.id }
-    return { kind: d.kind }
+    return { kind: 'new-thread' }
   }
 
   private async startRecording(dest: Dest, respondsToSuggestionId?: string) {
@@ -440,16 +457,14 @@ export class GlassesController {
       return this.go({ name: 'error', back: { name: 'home' }, text: `Couldn't confirm the save: ${e instanceof Error ? e.message : e}. The server has the audio; retry.`, retry: () => void this.finish(r, reason) }, false)
     }
     if (res.status === 'empty') return this.go({ name: 'message', title: r.label, text: 'No audio was captured, so nothing was saved.', back: this.stack.at(-1) ?? { name: 'home' } }, false)
-    if (r.dest.kind === 'thread-title') {
-      const threads = await this.api.threads().catch(() => [] as ThreadDTO[])
-      const t = threads.find(x => x.id === res.threadId)
-      if (!t) return this.home()
-      this.stack.push({ name: 'ideas', threads })
-      const untitled = t.title.startsWith('Untitled idea')
-      return this.go({ name: 'thread', thread: t, note: untitled ? 'Could not hear a name; rename it in the app. Tap "Add a thought".' : `New idea: ${t.title}` }, false)
+    let dest = r.dest, label = r.label
+    if (dest.kind === 'new-thread' && res.threadId) {
+      // The idea now exists; from here on it behaves like any other idea. Its name arrives once it is transcribed.
+      const t = (await this.api.threads().catch(() => [] as ThreadDTO[])).find(x => x.id === res.threadId)
+      if (t) { dest = { kind: 'thread', thread: t }; label = t.title }
     }
     if (!res.captureId) return this.home()
-    const view: View = { name: 'saved', dest: r.dest, label: r.label, captureId: res.captureId, line: reason ?? 'Saved - transcribing...', followUp: null }
+    const view: View = { name: 'saved', dest, label, captureId: res.captureId, line: reason ?? 'Saved - transcribing...', followUp: null }
     await this.go(view, false)
     void this.pollSaved(res.captureId, reason)
   }
@@ -463,7 +478,12 @@ export class GlassesController {
       if (token !== this.pollToken || this.view.name !== 'saved' || this.view.captureId !== captureId) return
       let g
       try { g = await this.api.glance(captureId) } catch { continue }
-      const v = this.view
+      let v = this.view
+      // A new idea gets its name once the first thought is transcribed: show it as soon as it exists.
+      if (v.dest.kind === 'thread' && g.threadTitle && g.threadTitle !== v.dest.thread.title) {
+        v = this.view = { ...v, label: g.threadTitle, dest: { kind: 'thread', thread: { ...v.dest.thread, title: g.threadTitle } } }
+        await this.go(v, false)
+      }
       const line = reason ? `${reason}\n${g.glanceLine}` : g.glanceLine
       const followUp = g.followUp
       const key = line + (followUp ?? '')

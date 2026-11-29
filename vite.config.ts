@@ -8,7 +8,11 @@ export default defineConfig({
   server: {
     host: true,
     port: 5173,
-    proxy: { '/api': 'http://localhost:8787', '/oauth': 'http://localhost:8787' },
+    // API_PORT lets the backend run elsewhere when 8787 is taken (set PORT to the same value).
+    proxy: {
+      '/api': `http://localhost:${process.env.API_PORT ?? 8787}`,
+      '/oauth': `http://localhost:${process.env.API_PORT ?? 8787}`,
+    },
   },
   build: { target: 'es2022', outDir: 'dist', emptyOutDir: true },
 })

@@ -3,7 +3,7 @@
 **Capture a thought now. Keep thinking later.** An Even Realities G2 app with a phone/desktop companion, backend, Claude-powered thinking partner, Notion sync and optional Google Calendar prompts.
 
 - **Journal** — speak about your day; it's saved faithfully (lightly tidied, original transcript kept) to a Notion page for that day.
-- **Ideas** — threads you add to across days, with a "Where did I leave off?" card (Decided / Open / Latest), a versioned summary, explicit decisions, open questions, AI suggestions (Build on / Challenge) and sourced research.
+- **Ideas** — threads you add to across days, with a "Where did I leave off?" card (To do / Open / Latest), a versioned summary, actionable items taken from your own words (tentative ones included), open questions, AI suggestions (Build on / Challenge) and sourced research.
 
 Docs: [Platform verification](docs/PLATFORM.md) · [Architecture & decisions](docs/ARCHITECTURE.md) · [Demo script](docs/DEMO_SCRIPT.md) · [Hardware checklist](docs/HARDWARE_TEST_CHECKLIST.md) · [Verification report](docs/VERIFICATION_REPORT.md) · [Submission draft](docs/SUBMISSION_DRAFT.md)
 
@@ -25,10 +25,10 @@ npm run dev
 | Capability | Needs | Without it |
 |---|---|---|
 | Transcription | `STT_API_KEY` (+ `STT_BASE_URL`, `STT_MODEL`), any OpenAI-compatible `/audio/transcriptions` | Audio is saved; capture shows "transcription failed – retry"; you can type the text |
-| Summaries, decisions, Build on/Challenge, reflection | `ANTHROPIC_API_KEY` | Rule-based demo AI, labelled as such |
+| Summaries, actionable items, Build on/Challenge, reflection | `ANTHROPIC_API_KEY` | Rule-based demo AI, labelled as such |
 | Research | `ANTHROPIC_API_KEY` (Claude web search; enable web search for your org in the Claude Console if required) | Honest "Research unavailable" — no sources shown |
 | Notion | `APP_ENCRYPTION_KEY` + OAuth (`NOTION_CLIENT_ID/SECRET`) or developer token (`NOTION_INTERNAL_TOKEN`, `NOTION_PARENT_PAGE_ID`) | Captures stay "Saved (Notion not connected)"; connect later and everything back-fills |
-| Calendar prompts | `APP_ENCRYPTION_KEY` + `GOOGLE_CLIENT_ID/SECRET` | Generic prompts |
+| Calendar recap when journaling | `APP_ENCRYPTION_KEY` + `GOOGLE_CLIENT_ID/SECRET` (users are offered the connection on first run) | Generic prompts |
 
 ### Where credentials come from
 - **Claude:** https://platform.claude.com → API keys. Model default `claude-opus-5-5`.
@@ -60,7 +60,7 @@ Change `package_id` in `app.json` to a reverse-domain id you own before uploadin
 ## Tests and checks
 ```bash
 npm run check          # typecheck + lint + tests + build
-npm test               # 52 deterministic tests (AI fixtures, simulated Notion, in-process server)
+npm test               # 74 deterministic tests (AI fixtures, simulated Notion, in-process server)
 npm run test:live      # opt-in live smoke tests/evals; set ANTHROPIC_API_KEY, STT_API_KEY+STT_SMOKE_PCM, NOTION_INTERNAL_TOKEN, RESEARCH_SMOKE=1
 node scripts/screenshots.mjs http://localhost:8787   # companion screenshots (desktop/phone/dark) via Playwright
 node scripts/sim.mjs down click shot:name console    # drive the official simulator (start it with --automation-port 9898)

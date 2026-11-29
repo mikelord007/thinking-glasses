@@ -1,0 +1,28 @@
+// One-off visual check: first-run setup page, OAuth return page, and the glasses journal recap (demo).
+import { chromium } from 'playwright'
+const base = process.argv[2] ?? 'http://localhost:5173'
+const out = process.argv[3] ?? 'artifacts/screenshots'
+const browser = await chromium.launch()
+const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, reducedMotion: 'reduce' })
+const page = await ctx.newPage()
+await page.goto(base + '/#/connected/calendar')
+await page.waitForSelector('.welcome')
+await page.screenshot({ path: `${out}/phone-12-calendar-connected.png` })
+await page.goto(base + '/')
+await page.reload()
+await page.getByRole('button', { name: /create one in this browser/ }).click()
+await page.waitForSelector('.settings')
+await page.screenshot({ path: `${out}/phone-13-first-run-setup.png`, fullPage: true })
+await page.evaluate(() => localStorage.clear())
+await page.goto(base + '/')
+await page.reload()
+await page.getByRole('button', { name: /Try the demo/ }).click()
+await page.waitForSelector('.demo-banner')
+await page.goto(base + '/#/glasses')
+await page.waitForSelector('.lens-list li')
+await page.locator('.glasses-preview').focus()
+await page.keyboard.press('Enter')
+await page.waitForTimeout(1200)
+await page.locator('.glasses-preview').screenshot({ path: `${out}/phone-14-glasses-journal-recap.png` })
+await browser.close()
+console.log('ok')

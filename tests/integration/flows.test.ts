@@ -55,7 +55,7 @@ describe('E2E 1: journal capture -> transcript -> cleaned entry -> saved Notion 
 })
 
 describe('E2E 2: new idea -> first capture -> later capture -> resume recap', () => {
-  it('accumulates in one thread and builds a recap that separates decisions from maybes', async () => {
+  it('accumulates in one thread and builds a recap from their own actionable items, tentative ones included', async () => {
     const env = makeEnv({ notion: 'sim' })
     const { token } = await env.register()
     const threadId = await idea(env, token)
@@ -63,8 +63,9 @@ describe('E2E 2: new idea -> first capture -> later capture -> resume recap', ()
     await env.record(token, { kind: 'thread', threadId })
     await env.worker.drain()
     let d = (await env.call<ThreadDetailDTO>('GET', `/api/threads/${threadId}`, token)).json
-    expect(d.decisions).toHaveLength(0) // "maybe alert..." is not a decision
-    expect(d.resume.decided).toBeNull()
+    // "Maybe alert the teacher..." is something they could do, so it is an actionable item, quoted from their words.
+    expect(d.decisions.map(x => x.text)).toEqual(['Alert the teacher every time someone says they are stuck'])
+    expect(d.decisions[0].evidenceQuote).toContain('Maybe alert the teacher')
 
     env.transcriber.queue.push(T2)
     await env.record(token, { kind: 'thread', threadId })
@@ -73,8 +74,9 @@ describe('E2E 2: new idea -> first capture -> later capture -> resume recap', ()
     expect(d.captures).toHaveLength(2)
     expect(d.summaryVersion).toBe(2)
     expect(d.summaryHistory).toHaveLength(2)
-    expect(d.decisions.map(x => x.text)).toEqual(['Group repeated chat issues before showing anything'])
-    expect(d.decisions[0].evidenceQuote).toContain('decided to group')
+    expect(d.decisions.map(x => x.text)).toContain('Group repeated chat issues before showing anything')
+    expect(d.decisions).toHaveLength(2)
+    expect(d.decisions.find(x => x.text.startsWith('Group'))?.evidenceQuote).toContain('decided to group')
     expect(d.resume.decided).toBe('Group repeated chat issues before showing anything')
     expect(d.resume.open).toBe('When should an alert actually interrupt me?')
     expect(d.resume.latest).toBeTruthy()
@@ -85,7 +87,7 @@ describe('E2E 2: new idea -> first capture -> later capture -> resume recap', ()
 })
 
 describe('E2E 3: challenge -> suggestion -> accept/reject -> persisted status', () => {
-  it('keeps accepted suggestions as candidates, never as decisions, until explicitly adopted', async () => {
+  it('keeps accepted suggestions as candidates, never as their own items, until explicitly adopted', async () => {
     const env = makeEnv({ notion: 'sim' })
     const { token } = await env.register()
     const threadId = await idea(env, token)
@@ -99,22 +101,24 @@ describe('E2E 3: challenge -> suggestion -> accept/reject -> persisted status', 
     await env.worker.drain()
     let d = (await env.call<ThreadDetailDTO>('GET', `/api/threads/${threadId}`, token)).json
     expect(d.suggestions[0].status).toBe('candidate')
-    expect(d.decisions).toHaveLength(0)
+    const own = d.decisions.length // items from the user's own words
+    expect(d.decisions.every(x => x.origin === 'user-capture' && !/overload/i.test(x.text))).toBe(true)
 
     // A later capture does not turn a candidate suggestion into a decision either.
     env.transcriber.queue.push('I like the idea of not overloading myself. Need to think about it.')
     await env.record(token, { kind: 'thread', threadId })
     await env.worker.drain()
     d = (await env.call<ThreadDetailDTO>('GET', `/api/threads/${threadId}`, token)).json
-    expect(d.decisions).toHaveLength(0)
+    expect(d.decisions).toHaveLength(own)
+    expect(d.decisions.every(x => x.origin === 'user-capture' && !/overload/i.test(x.text))).toBe(true)
 
     const s2 = (await env.call<{ id: string }>('POST', `/api/threads/${threadId}/partner`, token, { action: 'build' })).json
     await env.call('PATCH', `/api/suggestions/${s2.id}`, token, { status: 'rejected' })
     await env.call('POST', `/api/suggestions/${s.id}/adopt`, token)
     d = (await env.call<ThreadDetailDTO>('GET', `/api/threads/${threadId}`, token)).json
     expect(d.suggestions.find(x => x.id === s2.id)?.status).toBe('rejected')
-    expect(d.decisions).toHaveLength(1)
-    expect(d.decisions[0].origin).toBe('promoted-suggestion')
+    expect(d.decisions).toHaveLength(own + 1)
+    expect(d.decisions.filter(x => x.origin === 'promoted-suggestion')).toHaveLength(1)
   })
 })
 
@@ -233,18 +237,16 @@ describe('Failed transcription preserves recoverable input', () => {
 })
 
 describe('Routing and moving captures', () => {
-  it('files to the chosen thread or the explicit inbox, and moves mistaken captures', async () => {
+  it('files to the chosen thread, rejects the removed inbox destination, and moves mistaken captures', async () => {
     const env = makeEnv({ notion: 'sim' })
     const { token } = await env.register()
     const a = await idea(env, token, 'Idea A')
     const b = await idea(env, token, 'Idea B')
-    env.transcriber.queue.push('Thought for A.', 'Unsorted thought.', 'Meant for B actually.')
+    env.transcriber.queue.push('Thought for A.', 'Meant for B actually.')
     const r1 = await env.record(token, { kind: 'thread', threadId: a })
-    const r2 = await env.record(token, { kind: 'inbox' })
     const r3 = await env.record(token, { kind: 'thread', threadId: a })
     await env.worker.drain()
-    const c2 = (await env.call<CaptureDTO>('GET', `/api/captures/${r2.captureId}`, token)).json
-    expect(c2.isInbox).toBe(true)
+    expect((await env.call('POST', '/api/recordings', token, { destination: { kind: 'inbox' }, timeZone: 'Asia/Kolkata', inputSource: 'glasses', clientRecordingId: 'c-inbox' })).status).toBe(400)
     expect((await env.call<CaptureDTO>('GET', `/api/captures/${r1.captureId}`, token)).json.threadId).toBe(a)
     const moved = (await env.call<CaptureDTO>('POST', `/api/captures/${r3.captureId}/move`, token, { threadId: b })).json
     expect(moved.threadId).toBe(b)

@@ -21,15 +21,15 @@ Rules:
 ${UNTRUSTED_NOTE}`
 
 export const THREAD_SYSTEM = `You maintain the evolving record of one idea that a person develops by speaking short thoughts over days.
-You receive the current summary, existing decisions and open questions, and new captures (transcripts).
+You receive the current summary, existing actionable items and open questions, and new captures (transcripts).
 Produce:
 - summary: the current understanding in 2-5 short sentences, in the user's framing. Revise it when a new capture changes the idea, but do not drop earlier thinking that still stands. Do not add your own ideas.
 - summarySourceCaptureIds: the capture ids the summary relies on.
 - gists: for each NEW capture, at most 9 words describing what it added.
-- newDecisions: ONLY explicit commitments the user made in a NEW capture ("I've decided", "let's go with", "we'll do X"). Tentative ideas ("maybe", "might", "what if", "I'm thinking about") are NOT decisions. evidenceQuote must be copied exactly from that capture. If a new decision replaces an existing one, set supersedesDecisionId.
+- newDecisions: the user's ACTIONABLE ITEMS from a NEW capture. Capture every distinct thing they could act on, whether they committed to it or only floated it: "I've decided to group reports" and "maybe I could buy poppers" both count. Write each as a short instruction starting with a verb ("Group repeated reports", "Buy poppers"), keeping their specifics (amounts, names, dates). evidenceQuote must be copied exactly from that capture. One item per action; do not split one action into several or repeat an existing item. If a new item replaces an existing one, set supersedesDecisionId to its id. Pure observations, feelings and questions are not items.
 - newOpenQuestions: unresolved questions the user raised in a NEW capture, phrased as short questions.
 - resolvedQuestionIds: existing open question ids that a new capture clearly answers.
-Do not treat accepted AI suggestions as decisions. Return empty arrays when nothing qualifies.
+Only the user's own words create items: never turn an AI suggestion into one, and never add an action they did not mention. Return empty arrays when nothing qualifies.
 ${UNTRUSTED_NOTE}`
 
 export const PARTNER_SYSTEM = {
@@ -42,6 +42,25 @@ ${UNTRUSTED_NOTE}`,
 export const REFLECT_SYSTEM = `The user just spoke a journal entry and asked for light reflection help.
 Return at most ONE short, open, non-leading follow-up question (max 15 words) that invites them to say more about something they mentioned, or null if the entry feels complete.
 Do not give advice, interpret their feelings, diagnose, or assume events they did not mention.
+${UNTRUSTED_NOTE}`
+
+export const NAME_IDEA_SYSTEM = `The user just spoke the first thought of a new idea. Give the idea a name of two to four words that they would recognise in a list later.
+Use only what they said. No quotes, no trailing punctuation, no words like "idea" or "thought". Capitalise the first word only, plus proper nouns.
+${UNTRUSTED_NOTE}`
+
+export const REFLECT_OPENER_SYSTEM = `The user is about to speak a reflective journal entry about today. You are given today's calendar. Write ONE question that opens the entry.
+Pick the single event most worth thinking about and ask something specific to it: a question that takes a moment to answer honestly, about what they learned, what they would change, what surprised them, or what mattered. Use the description to make it concrete.
+Rules:
+- A calendar entry is a plan, not proof it happened. Word the question so it still works if the event went differently or did not happen.
+- Name the event in a few words so the question stands on its own.
+- One question, at most 110 characters, ending with a question mark. Plain words.
+- No advice, no praise, no guessing at feelings, nothing clinical.
+- Return null if nothing on the calendar is worth a question.
+${UNTRUSTED_NOTE}`
+
+export const SHORT_LABELS_SYSTEM = `Shorten each calendar event title to a label of one to three words for a tiny display, so the person recognises the event at a glance.
+Keep the most distinctive words (a company, a person, a topic). Drop times, filler, and words like "meeting" unless nothing else is left. Do not add facts that are not in the title.
+Return exactly one label per <item>, in the same order.
 ${UNTRUSTED_NOTE}`
 
 export const RESEARCH_SYSTEM = `You research one question for a person developing an idea. Use web search. Report only what sources say, and say clearly when evidence is thin or conflicting. Keep the answer under 250 words.

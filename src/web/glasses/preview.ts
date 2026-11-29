@@ -91,5 +91,5 @@ export class PreviewPlatform implements GlassesPlatform {
   onInput(cb: (e: GlassesInput) => void) { this.inputCbs.add(cb); return () => { this.inputCbs.delete(cb) } }
   onAudio(cb: (p: Uint8Array) => void) { this.audioCbs.add(cb); return () => { this.audioCbs.delete(cb) } }
   onLifecycle(cb: (e: Lifecycle) => void) { this.lifeCbs.add(cb); return () => { this.lifeCbs.delete(cb) } }
-  async exit() { this.state = { ...this.state, screen: { header: 'Thinking Glasses', body: '(Exit requested - on the glasses this shows the system exit dialog.)' } }; this.notify() }
+  async exit() { this.state = { ...this.state, screen: { header: '', body: '(Exit requested - on the glasses this shows the system exit dialog.)' } }; this.notify() }
 }

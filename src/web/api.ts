@@ -92,6 +92,8 @@ export class Api {
   // journal
   journalDays() { return this.req<Omit<JournalDayDTO, 'captures' | 'reflectionQuestions'>[]>('GET', '/api/journal') }
   journalDay(date: string) { return this.req<JournalDayDTO>('GET', `/api/journal/${date}`) }
+  journalStreak(tz: string) { return this.req<{ days: number }>('GET', `/api/journal/streak?tz=${encodeURIComponent(tz)}`) }
+  reflectPrompt(tz: string) { return this.req<{ question: string; source: 'calendar' | 'generic' }>('GET', `/api/journal/reflect-prompt?tz=${encodeURIComponent(tz)}`, undefined, { timeoutMs: 12000 }) }
   prompts(tz: string, date?: string) { return this.req<CalendarPromptsDTO>('GET', `/api/journal/prompts?tz=${encodeURIComponent(tz)}${date ? `&date=${date}` : ''}`) }
 
   // sync

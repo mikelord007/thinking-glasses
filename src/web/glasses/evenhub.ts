@@ -8,8 +8,8 @@ import type { GlassesInput, GlassesPlatform, Lifecycle, Screen } from './platfor
 
 // Layout on the 576x288 canvas. Exactly one container per page captures events.
 const W = 576, H = 288, HEADER_H = 44
-const IDS = { header: 1, body: 2, list: 3 }
-const NAMES = { header: 'hdr', body: 'body', list: 'opts' }
+const IDS = { header: 1, body: 2, list: 3, corner: 4 }
+const NAMES = { header: 'hdr', body: 'body', list: 'opts', corner: 'corner' }
 
 /** Detect the Even App WebView (or the official simulator), which inject flutter_inappwebview. */
 export async function detectEvenHub(timeoutMs = 1500): Promise<boolean> {
@@ -21,6 +21,22 @@ export async function detectEvenHub(timeoutMs = 1500): Promise<boolean> {
     if (has()) return true
   }
   return false
+}
+
+/**
+ * Width for the list's selection outline so it wraps the longest option instead of the whole display.
+ * The native list has one width for all items. The firmware font is proportional and has no measuring API,
+ * so this estimates from character classes (calibrated against the official simulator) and adds the inner padding.
+ * It errs wide: an outline that is too narrow makes the firmware cut the label short.
+ */
+export function listItemWidth(items: string[]): number {
+  const longest = Math.max(0, ...items.map(textPx))
+  return Math.max(64, Math.min(W - 16, Math.ceil(longest) + 40))
+}
+
+/** Rough rendered width of a string in the firmware font (see listItemWidth). */
+export function textPx(s: string): number {
+  return [...s].reduce((n, ch) => n + (/[ilj.,:;'!|()[\]\s]/.test(ch) ? 5 : /[frt\-"*]/.test(ch) ? 8 : /[mwMW@%]/.test(ch) ? 15 : /[A-Z0-9?+&\u2605]/.test(ch) ? 12 : 10.5), 0)
 }
 
 function eventType(envelope?: { eventType?: OsEventTypeList }): OsEventTypeList | null {
@@ -80,30 +96,45 @@ export class EvenHubPlatform implements GlassesPlatform {
   private life(e: Lifecycle) { this.lifeCbs.forEach(cb => cb(e)) }
 
   private build(screen: Screen) {
-    const header = new TextContainerProperty({
-      containerID: IDS.header, containerName: NAMES.header, xPosition: 0, yPosition: 0, width: W, height: HEADER_H,
-      borderWidth: 0, paddingLength: 6, content: clipBytes(glassesSafe(screen.header), 120), isEventCapture: 0,
-    })
-    const textObject: TextContainerProperty[] = [header]
+    // Unlit pixels are see-through, so every screen draws as little as it can: no header unless it carries
+    // information, and the selection outline is only as wide as the longest option.
+    const hasHeader = screen.header.trim().length > 0
+    const top = hasHeader ? HEADER_H : 0
+    const textObject: TextContainerProperty[] = []
+    // Text is always left-aligned, so a corner note gets its own narrow container pushed against the right edge.
+    const corner = hasHeader ? glassesSafe(screen.corner ?? '').trim() : ''
+    const cornerW = corner ? Math.min(160, Math.ceil(textPx(corner)) + 16) : 0
+    if (hasHeader) {
+      textObject.push(new TextContainerProperty({
+        containerID: IDS.header, containerName: NAMES.header, xPosition: 0, yPosition: 0, width: W - cornerW, height: HEADER_H,
+        borderWidth: 0, paddingLength: 6, content: clipBytes(glassesSafe(screen.header), 120), isEventCapture: 0,
+      }))
+    }
+    if (corner) {
+      textObject.push(new TextContainerProperty({
+        containerID: IDS.corner, containerName: NAMES.corner, xPosition: W - cornerW, yPosition: 0, width: cornerW, height: HEADER_H,
+        borderWidth: 0, paddingLength: 6, content: clipBytes(corner, 24), isEventCapture: 0,
+      }))
+    }
     const listObject: ListContainerProperty[] = []
     const items = (screen.list ?? []).slice(0, LIST_MAX_ITEMS).map(listItem)
     const hasBody = screen.body !== undefined
-    const listH = items.length ? Math.min(H - HEADER_H, 46 * Math.min(items.length, hasBody ? 3 : 5) + 10) : 0
+    const listH = items.length ? Math.min(H - top, 46 * Math.min(items.length, hasBody ? 3 : 5) + 10) : 0
     if (hasBody) {
       textObject.push(new TextContainerProperty({
-        containerID: IDS.body, containerName: NAMES.body, xPosition: 0, yPosition: HEADER_H, width: W, height: H - HEADER_H - listH,
+        containerID: IDS.body, containerName: NAMES.body, xPosition: 0, yPosition: top, width: W, height: H - top - listH,
         borderWidth: 0, paddingLength: 8, content: clipBytes(glassesSafe(screen.body!), TEXT_SAFE_BYTES) || ' ',
         isEventCapture: items.length ? 0 : 1,
       }))
     }
     if (items.length) {
       listObject.push(new ListContainerProperty({
-        containerID: IDS.list, containerName: NAMES.list, xPosition: 0, yPosition: hasBody ? H - listH : HEADER_H, width: W, height: listH,
+        containerID: IDS.list, containerName: NAMES.list, xPosition: 0, yPosition: hasBody ? H - listH : top, width: W, height: listH,
         borderWidth: 0, paddingLength: 4, isEventCapture: 1,
-        itemContainer: new ListItemContainerProperty({ itemCount: items.length, itemWidth: W - 16, isItemSelectBorderEn: 1, itemName: items }),
+        itemContainer: new ListItemContainerProperty({ itemCount: items.length, itemWidth: listItemWidth(items), isItemSelectBorderEn: 1, itemName: items }),
       }))
     }
-    if (!hasBody && !items.length) header.isEventCapture = 1
+    if (!hasBody && !items.length && textObject[0]) textObject[0].isEventCapture = 1
     const menuObject = screen.menu?.length
       ? new MenuContainerProperty({ menuItems: screen.menu.slice(0, 10).map(m => new MenuItemProperty({ itemID: m.id, itemName: clipBytes(glassesSafe(m.name), MENU_NAME_BYTES) })) })
       : undefined

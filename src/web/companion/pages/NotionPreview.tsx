@@ -7,14 +7,11 @@ export function NotionPreview({ kind, id }: { kind: 'thread' | 'journal'; id: st
   const [open, setOpen] = useState(false)
   const { data } = useData(() => open ? api().notionPreview(kind, id) : Promise.resolve(null), [open, kind, id], open ? 5000 : undefined)
   return (
-    <section class="section notion-preview">
-      <div class="section-head">
-        <h2>Simulated Notion page</h2>
-        <button class="btn btn-quiet" aria-expanded={open} onClick={() => setOpen(!open)}>{open ? 'Hide' : 'Show'}</button>
-      </div>
-      <p class="muted small">Demo mode writes to a simulated Notion workspace stored by this server. Nothing is sent to notion.so.</p>
+    <details class="section notion-preview fold" open={open} onToggle={e => setOpen((e.currentTarget as HTMLDetailsElement).open)}>
+      <summary>Simulated Notion page</summary>
+      <p class="muted small" style="margin-top:.5rem">Demo mode writes to a simulated Notion workspace stored by this server. Nothing is sent to notion.so.</p>
       {open && (data?.page ? <div class="np-page">{data.page.blocks.map(b => <Block key={b.id} b={b} />)}</div> : <p class="muted">Not written yet.</p>)}
-    </section>
+    </details>
   )
 }
 

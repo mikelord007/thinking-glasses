@@ -5,12 +5,11 @@ export type InputSource = 'glasses' | 'phone' | 'scripted-demo'
 export type CaptureKind = 'journal' | 'idea'
 export type JournalMode = 'listen' | 'reflect'
 
-/** Where a recording is filed. Inbox is the explicit quick-capture fallback. */
+/** Where a recording is filed. */
 export type Destination =
   | { kind: 'journal'; mode: JournalMode }
   | { kind: 'thread'; threadId: string }
-  | { kind: 'inbox' }
-  | { kind: 'thread-title' } // short recording used only to name a new idea thread
+  | { kind: 'new-thread' } // first thought of a new idea; the idea is named afterwards from what was said
 
 export type TranscriptStatus = 'pending' | 'done' | 'failed'
 export type ProcessStatus = 'pending' | 'done' | 'failed' | 'skipped'
@@ -38,7 +37,6 @@ export interface CaptureDTO {
   kind: CaptureKind
   threadId: string | null
   threadTitle?: string | null
-  isInbox: boolean
   localDate: string
   timeZone: string
   recordedAt: string
@@ -133,7 +131,6 @@ export interface ThreadDTO {
   id: string
   title: string
   status: 'active' | 'archived'
-  isInbox: boolean
   createdAt: string
   updatedAt: string
   captureCount: number
@@ -166,7 +163,8 @@ export interface JournalDayDTO {
   reflectionQuestions: { captureId: string; question: string }[]
 }
 
-export interface CalendarPrompt { text: string; source: 'calendar' | 'generic'; eventId?: string }
+/** `short` is a one-to-three word label for the glasses (calendar prompts only). */
+export interface CalendarPrompt { text: string; source: 'calendar' | 'generic'; eventId?: string; short?: string }
 export interface CalendarPromptsDTO {
   localDate: string
   status: 'not-connected' | 'ok' | 'unavailable' | 'simulated'
@@ -235,4 +233,6 @@ export interface GlanceStatus {
   sync: SyncInfo
   glanceLine: string
   followUp: string | null
+  /** Current title of the idea this capture belongs to (it changes once a new idea is named). */
+  threadTitle: string | null
 }

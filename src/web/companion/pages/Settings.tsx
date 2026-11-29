@@ -10,31 +10,23 @@ function Status({ s }: { s: IntegrationStatus }) {
 export function SettingsPage({ me, onChange }: { me: MeDTO; onChange: () => void }) {
   const [err, setErr] = useState<string | null>(queryParam('error'))
   const demo = me.mode === 'demo'
+  const inEven = !!(window as unknown as { __tgGlassesActive?: boolean }).__tgGlassesActive
   const n = me.integrations.notion
   const wrap = (fn: () => Promise<unknown>) => async () => { setErr(null); try { await fn(); onChange() } catch (e) { setErr(e instanceof Error ? e.message : String(e)) } }
   return (
     <div class="settings">
-      <h1 class="page-title">Setup &amp; settings</h1>
+      <h1 class="page-title">Settings</h1>
       {err && <ErrorNote error={`Something didn't work: ${err}`} />}
-
-      <Section title="How saving works" id="saving">
-        <ol class="steps">
-          <li>When you stop a recording, the audio is saved on the Thinking Glasses server first.</li>
-          <li>It is transcribed, then (for ideas) the idea's summary, decisions and open questions are updated.</li>
-          <li>It is written to Notion <strong>automatically</strong> — no confirmation for each entry. The glasses show <em>Saved locally</em>, <em>syncing</em>, and only say <em>Saved to Notion</em> after Notion confirms the write.</li>
-          <li>If Notion is down, the capture waits and retries without creating duplicates. Nothing is lost.</li>
-        </ol>
-        <p class="muted small">Sync is one-way: edits you make in Notion are not copied back into the app, and the app never edits blocks you wrote in Notion.</p>
-      </Section>
 
       <Section title="Notion" id="notion" aside={<Status s={n} />}>
         {demo ? <p>Demo mode writes to a simulated Notion workspace (see “Simulated Notion page” on any idea or journal day).</p> : (
           <NotionSetup me={me} wrap={wrap} />
         )}
+        <p class="muted small">Captures are saved on the server first, then written to Notion automatically. The glasses only say “Saved to Notion” once Notion confirms. Sync is one-way, and the app never edits blocks you wrote. <a href="#/sync">Sync activity</a></p>
       </Section>
 
       <Section title="Calendar (optional)" id="calendar" aside={<Status s={me.integrations.calendar} />}>
-        <p>Used only for short journal memory prompts like “Workshop was scheduled at 11.” Calendar entries are treated as scheduled events, not proof that something happened. Only event titles and times are read; descriptions are never requested.</p>
+        <p>When you journal, the glasses show today’s events in a few words. Calendar entries are treated as plans, not proof that something happened. Titles, times and descriptions are read, never saved, and sent to the AI service to shorten the titles and to write one question for “Help me reflect”.</p>
         {demo ? <p class="muted">Demo uses fictional events.</p> : <CalendarSetup me={me} wrap={wrap} />}
       </Section>
 
@@ -60,17 +52,17 @@ export function SettingsPage({ me, onChange }: { me: MeDTO; onChange: () => void
 
       <PairBrowser />
 
-      <Section title="Session" id="session">
+      <Section title="This device" id="session">
         <div class="row">
-          {!me.onboardingDone && <Button kind="primary" onClick={wrap(() => api().updateMe({ onboardingDone: true }))}>Finish setup</Button>}
-          <Button kind="quiet" onClick={() => api().logout()}>Sign out on this device</Button>
+          <Button onClick={() => api().logout()}>Sign out on this device</Button>
+          {!inEven && <a class="small" href="#/glasses">Glasses preview</a>}
         </div>
       </Section>
     </div>
   )
 }
 
-function NotionSetup({ me, wrap }: { me: MeDTO; wrap: (fn: () => Promise<unknown>) => () => Promise<void> }) {
+export function NotionSetup({ me, wrap }: { me: MeDTO; wrap: (fn: () => Promise<unknown>) => () => Promise<void> }) {
   const n = me.integrations.notion
   const [q, setQ] = useState('')
   const needsPage = n.mode === 'live' && !n.connected && n.label === 'Choose a page'
@@ -103,23 +95,51 @@ function NotionSetup({ me, wrap }: { me: MeDTO; wrap: (fn: () => Promise<unknown
     <div>
       <p>Connect Notion so each journal day and each idea gets its own page, updated automatically.</p>
       {n.label === 'Reconnect needed' && <p class="warn">Notion access expired or was revoked. Reconnect to resume syncing; queued captures will catch up.</p>}
-      <div class="row">
-        <Button kind="primary" disabled={!n.configured} onClick={wrap(async () => { const r = await api().notionOauthStart(); location.href = r.url })}>Connect Notion</Button>
-        <Button kind="quiet" onClick={wrap(() => api().notionDevToken())}>Use developer integration token</Button>
-      </div>
+      <OAuthConnect label="Connect Notion" disabled={!n.configured} start={() => api().notionOauthStart()} wrap={wrap}
+        help="Notion sign-in happens in your phone's browser. Open the link there, choose the pages to share, then come back here to pick where your notes go." />
+      {!n.configured && <p style="margin-top:.5rem"><button class="link" onClick={wrap(() => api().notionDevToken())}>Use a developer token instead</button></p>}
       {!n.configured && <p class="muted small">This server has no Notion OAuth client configured. See README → Notion setup.</p>}
     </div>
   )
 }
 
-function CalendarSetup({ me, wrap }: { me: MeDTO; wrap: (fn: () => Promise<unknown>) => () => Promise<void> }) {
+/**
+ * Starts a provider sign-in. In a normal browser it navigates there and back. Inside the Even app the page is
+ * an installed package, so the provider cannot return to it (and Google refuses in-app browsers): the sign-in
+ * link is handed to the phone's browser instead and this screen picks up the result when the user returns.
+ */
+function OAuthConnect({ label, help, disabled, start, wrap }: {
+  label: string; help: string; disabled: boolean; start: () => Promise<{ url: string }>; wrap: (fn: () => Promise<unknown>) => () => Promise<void>
+}) {
+  const [link, setLink] = useState<string | null>(null)
+  const [copied, setCopied] = useState(false)
+  const inEven = !!(window as unknown as { __tgGlassesActive?: boolean }).__tgGlassesActive
+  if (!link) {
+    return <Button kind="primary" disabled={disabled} onClick={wrap(async () => { const r = await start(); if (inEven) setLink(r.url); else location.href = r.url })}>{label}</Button>
+  }
+  return (
+    <div>
+      <p>{help}</p>
+      <div class="row">
+        <a class="btn btn-primary" style="display:inline-flex;align-items:center" href={link} target="_blank" rel="noopener noreferrer">Open in browser</a>
+        <Button onClick={async () => { await navigator.clipboard.writeText(link); setCopied(true) }}>{copied ? 'Link copied' : 'Copy link'}</Button>
+        <button class="link" onClick={wrap(async () => undefined)}>I've done it</button>
+      </div>
+      <p class="muted small">The link works once, for 10 minutes.</p>
+    </div>
+  )
+}
+
+export function CalendarSetup({ me, wrap }: { me: MeDTO; wrap: (fn: () => Promise<unknown>) => () => Promise<void> }) {
   const c = me.integrations.calendar
   const cals = useData(() => c.connected ? api().googleCalendars() : Promise.resolve(null), [c.connected])
   if (!c.connected) {
     return (
       <div>
-        <Button disabled={!c.configured} onClick={wrap(async () => { const r = await api().googleOauthStart(); location.href = r.url })}>Connect Google Calendar (read-only)</Button>
-        {!c.configured && <p class="muted small">Google OAuth is not configured on this server. Journaling works without it.</p>}
+        {c.label === 'Reconnect needed' && <p class="warn">Calendar access expired or was revoked. Connect again to bring prompts back.</p>}
+        <OAuthConnect label="Connect Google Calendar" disabled={!c.configured} start={() => api().googleOauthStart()} wrap={wrap}
+          help="Google sign-in has to happen in your phone's browser, not inside the Even app. Open the link there, approve read-only access, then come back." />
+        {!c.configured && <p class="muted small">Google Calendar isn't set up on this server yet (GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET). Journaling works without it.</p>}
       </div>
     )
   }

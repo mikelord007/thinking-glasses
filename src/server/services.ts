@@ -4,11 +4,12 @@ import type {
   CalendarPromptsDTO, CaptureDTO, Destination, GlanceStatus, JournalDayDTO, RecordingFinishResponse, RecordingStartRequest,
   ResearchDTO, SuggestionDTO, SuggestionStatus, ThreadDetailDTO, ThreadDTO,
 } from '../shared/types.js'
-import { buildCalendarPrompts, GENERIC_PROMPTS } from '../shared/calendarPrompts.js'
+import { buildCalendarPrompts, GENERIC_PROMPTS, sanitizeEventTitle } from '../shared/calendarPrompts.js'
 import { buildResumeCard } from '../shared/resume.js'
 import { syncLabel } from '../shared/syncLabels.js'
-import { formatLocalDateShort, localDateOf, safeTimeZone } from '../shared/time.js'
-import { checkJournalClean, guardPartner, guardReflection, guardThreadUpdate } from './ai/guards.js'
+import { addDays, formatLocalDateShort, localDateOf, safeTimeZone, spokenHour } from '../shared/time.js'
+import { ruleShortLabel } from './ai/fixture.js'
+import { checkJournalClean, guardIdeaTitle, guardOpener, guardPartner, guardReflection, guardShortLabels, guardThreadUpdate } from './ai/guards.js'
 import type { AppContext } from './context.js'
 import { newId, nowIso, parseJsonArray } from './db/db.js'
 import { type JobRow, PermanentJobError, RetryLater } from './jobs/queue.js'
@@ -22,7 +23,7 @@ import {
 import { ResearchUnavailableError } from './research/research.js'
 import { errMsg, log } from './security/log.js'
 import { pcmDurationMs, TranscriptionUnavailableError } from './stt/stt.js'
-import { demoLineFor } from './demo.js'
+import { demoIdeaTitle, demoLineFor } from './demo.js'
 
 interface RecordingRow {
   id: string; user_id: string; client_recording_id: string; destination_kind: string; thread_id: string | null
@@ -45,15 +46,6 @@ export class Services {
 
   // =============== threads ===============
 
-  ensureInbox(userId: string): ThreadRow {
-    const existing = this.db.get<ThreadRow>('SELECT * FROM threads WHERE user_id = ? AND is_inbox = 1', [userId])
-    if (existing) return existing
-    const now = this.ctx.now(userId).toISOString()
-    const id = newId('thr')
-    this.db.run(`INSERT INTO threads (id, user_id, title, is_inbox, created_at, updated_at) VALUES (?,?,?,1,?,?)`, [id, userId, 'Inbox (unsorted)', now, now])
-    return getThread(this.db, userId, id)
-  }
-
   createThread(userId: string, title: string): ThreadDTO {
     const clean = title.replace(/\s+/g, ' ').trim().slice(0, 120)
     if (!clean) throw new ValidationError('A thread needs a name')
@@ -66,16 +58,15 @@ export class Services {
 
   listThreads(userId: string, includeArchived = false): ThreadDTO[] {
     const rows = this.db.all<ThreadRow>(`SELECT * FROM threads WHERE user_id = ? ${includeArchived ? '' : "AND status = 'active'"}
-      ORDER BY is_inbox ASC, COALESCE((SELECT MAX(recorded_at) FROM captures c WHERE c.thread_id = threads.id), updated_at) DESC`, [userId])
+      ORDER BY COALESCE((SELECT MAX(recorded_at) FROM captures c WHERE c.thread_id = threads.id), updated_at) DESC`, [userId])
     return rows.map(r => threadDto(this.db, r))
   }
 
   updateThread(userId: string, threadId: string, patch: { title?: string; status?: 'active' | 'archived' }): ThreadDTO {
     const t = getThread(this.db, userId, threadId)
-    if (t.is_inbox && patch.title) throw new ValidationError('The inbox cannot be renamed')
     const title = patch.title !== undefined ? patch.title.replace(/\s+/g, ' ').trim().slice(0, 120) : t.title
     if (!title) throw new ValidationError('A thread needs a name')
-    this.db.run('UPDATE threads SET title = ?, status = ?, updated_at = ? WHERE id = ?', [title, patch.status ?? t.status, nowIso(), t.id])
+    this.db.run('UPDATE threads SET title = ?, title_auto = ?, status = ?, updated_at = ? WHERE id = ?', [title, patch.title !== undefined ? 0 : t.title_auto, patch.status ?? t.status, nowIso(), t.id])
     this.enqueueNotionThread(userId, t.id)
     return threadDto(this.db, getThread(this.db, userId, t.id))
   }
@@ -108,8 +99,7 @@ export class Services {
         if (t.status !== 'active') throw new ValidationError('That thread is archived; unarchive it first')
         return { kind: 'thread', threadId: t.id, journalMode: null }
       }
-      case 'inbox': return { kind: 'thread', threadId: this.ensureInbox(userId).id, journalMode: null }
-      case 'thread-title': return { kind: 'thread-title', threadId: null, journalMode: null }
+      case 'new-thread': return { kind: 'new-thread', threadId: null, journalMode: null }
       default: throw new ValidationError('Unknown destination')
     }
   }
@@ -137,9 +127,9 @@ export class Services {
   }
 
   private destinationLabel(userId: string, r: RecordingRow): string {
-    if (r.destination_kind === 'journal') return `Journal - ${formatLocalDateShort(localDateOf(r.started_at, r.time_zone))}`
-    if (r.destination_kind === 'thread-title') return 'Naming a new idea'
-    return r.thread_id ? getThread(this.db, userId, r.thread_id).title : 'Inbox'
+    if (r.destination_kind === 'journal') return 'Journal'
+    if (r.destination_kind === 'new-thread' && !r.thread_id) return 'New idea'
+    return r.thread_id ? getThread(this.db, userId, r.thread_id).title : 'Idea'
   }
 
   private getRecording(userId: string, id: string): RecordingRow {
@@ -193,7 +183,7 @@ export class Services {
     const r = this.getRecording(userId, recordingId)
     if (r.status === 'cancelled') return { captureId: null, status: 'cancelled' }
     if (r.status === 'finished') {
-      return { captureId: r.capture_id, threadId: r.destination_kind === 'thread-title' ? r.thread_id : undefined, status: r.capture_id || r.thread_id ? 'saved' : 'empty' }
+      return { captureId: r.capture_id, threadId: r.thread_id ?? undefined, status: r.capture_id ? 'saved' : 'empty' }
     }
     const chunks = this.db.all<{ seq: number }>('SELECT seq FROM recording_chunks WHERE recording_id = ? ORDER BY seq', [r.id])
     const dir = path.join(this.ctx.audioDir, r.id)
@@ -203,7 +193,6 @@ export class Services {
       fs.rmSync(dir, { recursive: true, force: true })
       return { captureId: null, status: 'empty' }
     }
-    if (r.destination_kind === 'thread-title') return this.finishTitleRecording(userId, r, pcm)
 
     const user = this.ctx.user(userId)
     const captureId = newId('cap')
@@ -214,6 +203,11 @@ export class Services {
     const now = nowIso()
     this.db.tx(() => {
       let dayId: string | null = null
+      if (r.destination_kind === 'new-thread') {
+        // A new idea exists only once something was actually recorded. It is named after transcription.
+        r.thread_id = newId('thr')
+        this.db.run('INSERT INTO threads (id, user_id, title, title_auto, created_at, updated_at) VALUES (?,?,?,1,?,?)', [r.thread_id, userId, 'New idea', r.started_at, now])
+      }
       if (r.destination_kind === 'journal') {
         const day = this.db.get<JournalDayRow>('SELECT * FROM journal_days WHERE user_id = ? AND local_date = ?', [userId, localDate])
         dayId = day?.id ?? newId('day')
@@ -225,7 +219,7 @@ export class Services {
         VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
       [captureId, userId, r.id, r.destination_kind === 'journal' ? 'journal' : 'idea', r.thread_id, dayId, r.journal_mode, r.started_at, localDate,
         r.time_zone, durationMs, r.input_source, audioPath, now, now])
-      this.db.run("UPDATE recordings SET status = 'finished', finished_at = ?, capture_id = ? WHERE id = ?", [now, captureId, r.id])
+      this.db.run("UPDATE recordings SET status = 'finished', finished_at = ?, capture_id = ?, thread_id = ? WHERE id = ?", [now, captureId, r.thread_id, r.id])
       if (r.thread_id) this.db.run('UPDATE threads SET updated_at = ? WHERE id = ?', [now, r.thread_id])
       if (r.responds_to_suggestion_id) this.db.run('UPDATE suggestions SET response_capture_id = ?, updated_at = ? WHERE id = ?', [captureId, now, r.responds_to_suggestion_id])
       setSync(this.db, userId, 'capture', captureId, 'local', this.ctx.notionTarget(userId))
@@ -234,23 +228,6 @@ export class Services {
     fs.rmSync(dir, { recursive: true, force: true })
     log.info('capture saved', { captureId, userId, mode: user.mode, bytes: pcm.length })
     return { captureId, threadId: r.thread_id, status: 'saved' }
-  }
-
-  private async finishTitleRecording(userId: string, r: RecordingRow, pcm: Buffer): Promise<RecordingFinishResponse> {
-    const { transcriber } = this.ctx.providers(userId)
-    let title: string
-    try {
-      const res = await transcriber.transcribe(pcm, { scripted: r.scripted_transcript })
-      title = res.text.replace(/^(call it|name it|it'?s called|title)[:,]?\s*/i, '').replace(/[.!?]+$/, '').trim().slice(0, 80)
-    } catch (e) {
-      log.warn('title transcription failed', { error: errMsg(e) })
-      title = ''
-    }
-    if (!title) title = `Untitled idea - ${formatLocalDateShort(localDateOf(r.started_at, r.time_zone))}`
-    const t = this.createThread(userId, title.charAt(0).toUpperCase() + title.slice(1))
-    this.db.run("UPDATE recordings SET status = 'finished', finished_at = ?, thread_id = ? WHERE id = ?", [nowIso(), t.id, r.id])
-    fs.rmSync(path.join(this.ctx.audioDir, r.id), { recursive: true, force: true })
-    return { captureId: null, threadId: t.id, status: 'saved' }
   }
 
   // =============== captures ===============
@@ -274,7 +251,8 @@ export class Services {
       const q = this.db.get<{ text: string }>("SELECT text FROM open_questions WHERE thread_id = ? AND status = 'open' ORDER BY created_at DESC LIMIT 1", [c.thread_id])
       followUp = q ? `Explore: ${q.text.replace(/\?$/, '')}?` : null
     }
-    return { captureId: c.id, transcriptStatus: c.transcript_status, sync, glanceLine, followUp }
+    const threadTitle = c.thread_id ? this.db.get<{ title: string }>('SELECT title FROM threads WHERE id = ?', [c.thread_id])?.title ?? null : null
+    return { captureId: c.id, transcriptStatus: c.transcript_status, sync, glanceLine, followUp, threadTitle }
   }
 
   /** Move a mistakenly filed idea capture to another thread. History on both sides is preserved. */
@@ -385,19 +363,28 @@ export class Services {
     this.enqueueNotionCapture(c.user_id, c.id)
   }
 
+  /** Name an idea that was started by voice, from its first words. Always ends with a real title. */
+  private async nameNewIdea(t: ThreadRow, transcript: string) {
+    const user = this.ctx.user(t.user_id)
+    let title: string | null = user.mode === 'demo' ? demoIdeaTitle(transcript) : null
+    if (!title) {
+      try { title = guardIdeaTitle(await this.ctx.providers(user).ai.nameIdea(transcript)) } catch (e) { log.warn('idea naming failed', { threadId: t.id, error: errMsg(e) }) }
+    }
+    title ??= `Idea - ${formatLocalDateShort(localDateOf(t.created_at, user.time_zone))}`
+    // Only fill in the name if the user has not renamed the idea meanwhile.
+    this.db.run('UPDATE threads SET title = ?, title_auto = 0, updated_at = ? WHERE id = ? AND title_auto = 1', [title, nowIso(), t.id])
+    t.title = this.db.get<{ title: string }>('SELECT title FROM threads WHERE id = ?', [t.id])!.title
+    t.title_auto = 0
+  }
+
   async jobThreadUpdate(_job: JobRow, p: Record<string, string>) {
     const t = this.db.get<ThreadRow>('SELECT * FROM threads WHERE id = ?', [p.threadId])
     if (!t) return
     const userId = t.user_id
     const fresh = this.db.all<CaptureRow>("SELECT * FROM captures WHERE thread_id = ? AND transcript_status = 'done' AND incorporated_version IS NULL ORDER BY recorded_at", [t.id])
     if (fresh.length === 0) return
+    if (t.title_auto) await this.nameNewIdea(t, fresh[0].transcript ?? '')
     const firstWords = (s: string) => s.split(/\s+/).slice(0, 8).join(' ') + (s.split(/\s+/).length > 8 ? '...' : '')
-    if (t.is_inbox) {
-      // Inbox items are unsorted: keep their words, no synthesis.
-      for (const c of fresh) this.db.run('UPDATE captures SET gist = COALESCE(gist, ?), incorporated_version = 0 WHERE id = ?', [firstWords(c.transcript ?? ''), c.id])
-      for (const c of fresh) this.enqueueNotionCapture(userId, c.id)
-      return
-    }
     const { ai } = this.ctx.providers(userId)
     // Bounded context: the current summary plus a few recent incorporated captures, never the full history.
     const earlier = this.db.all<CaptureRow>("SELECT * FROM captures WHERE thread_id = ? AND transcript_status = 'done' AND incorporated_version IS NOT NULL ORDER BY recorded_at DESC LIMIT 6", [t.id]).reverse()
@@ -650,13 +637,86 @@ export class Services {
     }
   }
 
+  /**
+   * Journal streak: consecutive days with at least one journal entry, ending today. A day without an entry
+   * yet does not break it, so the streak from yesterday still shows until today ends.
+   */
+  journalStreak(userId: string, tz: string): number {
+    const days = new Set(this.db.all<{ local_date: string }>("SELECT DISTINCT local_date FROM captures WHERE user_id = ? AND kind = 'journal' ORDER BY local_date DESC LIMIT 800", [userId]).map(r => r.local_date))
+    const today = localDateOf(this.ctx.now(userId), safeTimeZone(tz))
+    let day = days.has(today) ? today : addDays(today, -1)
+    let n = 0
+    while (days.has(day)) { n++; day = addDays(day, -1) }
+    return n
+  }
+
+  /** One reflection opener per user, day and set of events, kept in memory. */
+  private openerCache = new Map<string, Promise<string | null>>()
+
+  private openerFor(userId: string, localDate: string, tz: string, events: Parameters<typeof buildCalendarPrompts>[0]): Promise<string | null> {
+    const usable = events.filter(e => e.status !== 'cancelled' && !e.selfDeclined).map(e => ({ ...e, title: sanitizeEventTitle(e.title) })).filter(e => e.title)
+    if (!usable.length) return Promise.resolve(null)
+    const key = `${userId}:${localDate}:${usable.map(e => e.id).join(',')}`
+    let p = this.openerCache.get(key)
+    if (!p) {
+      const { ai } = this.ctx.providers(userId)
+      p = ai.reflectOpener(usable.slice(0, 8).map(e => ({ title: e.title, time: e.allDay ? 'all day' : `at ${spokenHour(e.start, tz)}`, description: e.description ?? null })))
+        .then(guardOpener)
+        .catch(e => { log.warn('reflection opener failed', { error: errMsg(e) }); this.openerCache.delete(key); return null })
+      if (this.openerCache.size > 500) this.openerCache.clear()
+      this.openerCache.set(key, p)
+    }
+    return p
+  }
+
+  /**
+   * The question shown when a reflective journal entry starts. With a calendar it is a specific question about
+   * one of today's events; otherwise, or when the model is slow or declines, a general one. Never blocks journaling.
+   */
+  async reflectPrompt(userId: string, localDate: string, tz: string): Promise<{ question: string; source: 'calendar' | 'generic' }> {
+    const generic = { question: GENERIC_PROMPTS[0], source: 'generic' as const }
+    const cal = this.ctx.calendar(userId)
+    if (!cal) return generic
+    try {
+      const events = await cal.listEvents(localDate, safeTimeZone(tz))
+      const q = await Promise.race([this.openerFor(userId, localDate, safeTimeZone(tz), events), new Promise<null>(res => setTimeout(() => res(null), 9000))])
+      return q ? { question: q, source: 'calendar' } : generic
+    } catch (e) {
+      log.warn('calendar unavailable', { userId, error: errMsg(e) })
+      return generic
+    }
+  }
+
+  /** Calendar title -> short label, kept in memory so the glasses do not wait for the model twice. */
+  private labelCache = new Map<string, string>()
+
+  /**
+   * Give each calendar prompt a one-to-three word label for the glasses. The model gets a short time budget;
+   * if it is slower, a rule-based label is used now and the model's answer is cached for the next time.
+   */
+  private async addShortLabels(userId: string, prompts: CalendarPromptsDTO['prompts'], events: { id: string; title: string }[]) {
+    const titled = prompts.filter(p => p.source === 'calendar').map(p => ({ p, title: sanitizeEventTitle(events.find(e => e.id === p.eventId)?.title ?? '') })).filter(x => x.title)
+    const missing = [...new Set(titled.map(x => x.title).filter(t => !this.labelCache.has(t)))]
+    if (missing.length) {
+      const { ai } = this.ctx.providers(userId)
+      const work = ai.shortLabels(missing)
+        .then(labels => { guardShortLabels(labels, missing, ruleShortLabel).forEach((l, i) => this.labelCache.set(missing[i], l)) })
+        .catch(e => log.warn('calendar labels failed', { error: errMsg(e) }))
+      await Promise.race([work, new Promise(res => setTimeout(res, 1800))])
+    }
+    for (const x of titled) x.p.short = this.labelCache.get(x.title) ?? ruleShortLabel(x.title)
+  }
+
   async calendarPrompts(userId: string, localDate: string, tz: string): Promise<CalendarPromptsDTO> {
     const generic = (): CalendarPromptsDTO['prompts'] => GENERIC_PROMPTS.slice(0, 2).map(text => ({ text, source: 'generic' }))
     const cal = this.ctx.calendar(userId)
     if (!cal) return { localDate, status: 'not-connected', message: null, prompts: generic() }
     try {
       const events = await cal.listEvents(localDate, safeTimeZone(tz))
-      return { localDate, status: cal.simulated ? 'simulated' : 'ok', message: cal.simulated ? 'Simulated calendar (demo data)' : null, prompts: buildCalendarPrompts(events, tz) }
+      const prompts = buildCalendarPrompts(events, tz)
+      await this.addShortLabels(userId, prompts, events)
+      void this.openerFor(userId, localDate, safeTimeZone(tz), events) // start thinking of the reflection question early
+      return { localDate, status: cal.simulated ? 'simulated' : 'ok', message: cal.simulated ? 'Simulated calendar (demo data)' : null, prompts }
     } catch (e) {
       log.warn('calendar unavailable', { userId, error: errMsg(e) })
       return { localDate, status: 'unavailable', message: 'Calendar is unavailable right now. You can still journal.', prompts: generic() }

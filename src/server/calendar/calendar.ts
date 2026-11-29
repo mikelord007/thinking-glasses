@@ -18,12 +18,12 @@ export const GOOGLE_SCOPES = [
 ]
 
 interface GoogleEvent {
-  id: string; status?: string; summary?: string
+  id: string; status?: string; summary?: string; description?: string
   start?: { date?: string; dateTime?: string }; end?: { date?: string; dateTime?: string }
   attendees?: { self?: boolean; responseStatus?: string }[]
 }
 
-/** Map a Google event to the minimal shape we keep. Descriptions, locations and attendees' names are discarded. */
+/** Map a Google event to the minimal shape we use. Locations and attendees' names are discarded; the description is reduced to short plain text. */
 export function mapGoogleEvent(e: GoogleEvent): CalendarEventLite | null {
   const allDay = !!e.start?.date && !e.start?.dateTime
   const start = e.start?.dateTime ?? e.start?.date
@@ -31,7 +31,9 @@ export function mapGoogleEvent(e: GoogleEvent): CalendarEventLite | null {
   if (!start || !end) return null
   const status = e.status === 'cancelled' ? 'cancelled' : e.status === 'tentative' ? 'tentative' : 'confirmed'
   const selfDeclined = !!e.attendees?.some(a => a.self && a.responseStatus === 'declined')
-  return { id: e.id, title: e.summary ?? '', start, end, allDay, status, selfDeclined }
+  // Descriptions are often HTML with links and dial-in details: keep readable words only.
+  const description = (e.description ?? '').replace(/<[^>]*>/g, ' ').replace(/https?:\/\/\S+/g, ' ').replace(/&[a-z#0-9]+;/gi, ' ').replace(/\s+/g, ' ').trim().slice(0, 600)
+  return { id: e.id, title: e.summary ?? '', start, end, allDay, status, selfDeclined, ...(description ? { description } : {}) }
 }
 
 /** Keep events that overlap the local day; all-day events use their date range [start, end). */
@@ -86,7 +88,7 @@ export class GoogleCalendar implements CalendarProvider {
     for (const cal of calendars.length ? calendars : ['primary']) {
       const q = new URLSearchParams({
         singleEvents: 'true', orderBy: 'startTime', timeMin: start.toISOString(), timeMax: end.toISOString(),
-        timeZone: tz, maxResults: '50', fields: 'items(id,status,summary,start,end,attendees(self,responseStatus))',
+        timeZone: tz, maxResults: '50', fields: 'items(id,status,summary,description,start,end,attendees(self,responseStatus))',
       })
       const res = await this.fetchImpl(`https://www.googleapis.com/calendar/v3/calendars/${encodeURIComponent(cal)}/events?${q}`, { headers: { Authorization: `Bearer ${token}` } })
       if (res.status === 401) throw new CalendarAuthError('Google Calendar authorization expired; reconnect')
@@ -104,7 +106,7 @@ export class DemoCalendar implements CalendarProvider {
   async listEvents(localDate: string, tz: string): Promise<CalendarEventLite[]> {
     const at = (h: number, m = 0) => new Date(zonedMidnight(localDate, tz).getTime() + (h * 60 + m) * 60_000).toISOString()
     return [
-      { id: 'demo-1', title: 'Workshop: Intro to APIs', start: at(11), end: at(12, 30), allDay: false, status: 'confirmed', selfDeclined: false },
+      { id: 'demo-1', title: 'Workshop: Intro to APIs', start: at(11), end: at(12, 30), allDay: false, status: 'confirmed', selfDeclined: false, description: 'First session for the new cohort. Live coding, 40 students.' },
       { id: 'demo-2', title: 'Lunch with Anu', start: at(13), end: at(14), allDay: false, status: 'confirmed', selfDeclined: false },
       { id: 'demo-3', title: 'Team sync (cancelled)', start: at(16), end: at(16, 30), allDay: false, status: 'cancelled', selfDeclined: false },
     ]

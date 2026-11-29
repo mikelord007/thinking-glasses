@@ -22,7 +22,7 @@ function ago(fromIso: string, now: Date): string {
 
 /**
  * Deterministic "where did I leave off" card composed only from stored records.
- * - "Decided" only ever shows an explicit decision record (never a suggestion or a "maybe").
+ * - "To do" shows the newest actionable item from the user's own words (never an AI suggestion).
  * - "Open" shows the newest unresolved question.
  * - "Latest" is the newest capture's gist (or its first words when no gist exists yet).
  */

@@ -4,6 +4,7 @@ import { App } from './companion/App'
 import { ApiContext } from './companion/ui'
 import { detectEvenHub, EvenHubPlatform } from './glasses/evenhub'
 import { GlassesController, type ControllerOptions } from './glasses/controller'
+import '@fontsource-variable/inter/wght.css'
 import './companion/styles.css'
 
 const root = document.getElementById('app')!

@@ -15,7 +15,6 @@ export const DEMO_SCRIPT = {
     "Okay, let's go with grouping similar reports, and add a cooldown after each alert so I'm not interrupted twice in a row.",
   ],
   journal: "Long day. Um, the workshop at eleven went okay I think, but I ran over time and I'm a bit annoyed at myself. Lunch with Anu got moved, so that didn't happen. I'm tired and I don't really want to think about tomorrow yet.",
-  inbox: 'Random thought: maybe the slides should have a QR code to the exercise repo.',
   generic: 'Another thought for this idea: keep it simple enough to set up in two minutes.',
 }
 
@@ -47,17 +46,20 @@ export function setDemoTime(ctx: AppContext, userId: string, when: DemoTime) {
 /** Server-chosen scripted line for a demo recording, based on where it is filed. */
 export function demoLineFor(ctx: AppContext, userId: string, dest: { kind: string; threadId?: string }): string {
   if (dest.kind === 'journal') return DEMO_SCRIPT.journal
-  if (dest.kind === 'thread-title') return DEMO_SCRIPT.title
-  if (dest.kind === 'inbox') return DEMO_SCRIPT.inbox
+  if (dest.kind === 'new-thread') return DEMO_SCRIPT.idea[0]
   if (dest.kind === 'thread' && dest.threadId) {
-    const t = ctx.db.get<{ title: string; is_inbox: number }>('SELECT title, is_inbox FROM threads WHERE id = ? AND user_id = ?', [dest.threadId, userId])
-    if (t?.is_inbox) return DEMO_SCRIPT.inbox
+    const t = ctx.db.get<{ title: string }>('SELECT title FROM threads WHERE id = ? AND user_id = ?', [dest.threadId, userId])
     if (t?.title === DEMO_SCRIPT.title) {
       const n = ctx.db.get<{ n: number }>('SELECT COUNT(*) n FROM captures WHERE thread_id = ?', [dest.threadId])!.n
       return DEMO_SCRIPT.idea[Math.min(n, DEMO_SCRIPT.idea.length - 1)]
     }
   }
   return DEMO_SCRIPT.generic
+}
+
+/** The scripted story has a fixed name for its idea; anything else said in demo mode is named by the rule-based fallback. */
+export function demoIdeaTitle(transcript: string): string | null {
+  return transcript.trim() === DEMO_SCRIPT.idea[0] ? DEMO_SCRIPT.title : null
 }
 
 /** Runs one step of the scripted story through the same service calls the glasses use. */
@@ -72,9 +74,9 @@ export async function runDemoStep(ctx: AppContext, svc: Services, userId: string
   switch (step) {
     case 'morning': {
       setDemoTime(ctx, userId, 'morning')
-      const threadId = thread?.id ?? (await record({ kind: 'thread-title' })).threadId!
-      const r = await record({ kind: 'thread', threadId })
-      return { threadId, captureId: r.captureId ?? undefined }
+      // The first thought starts the idea; the scripted story then names it (see demoIdeaTitle).
+      const r = await record(thread ? { kind: 'thread', threadId: thread.id } : { kind: 'new-thread' })
+      return { threadId: thread?.id ?? r.threadId ?? undefined, captureId: r.captureId ?? undefined }
     }
     case 'afternoon': {
       if (!thread) throw new Error('Run the morning step first')

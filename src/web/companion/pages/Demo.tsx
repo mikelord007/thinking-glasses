@@ -3,11 +3,11 @@ import type { MeDTO } from '../../../shared/types'
 import { api, Button, go, Section, useData } from '../ui'
 
 const STEPS = [
-  { step: 'morning', title: 'Morning — start an idea', text: 'Creates “Workshop assistant” and records the initial problem (09:05, simulated).' },
-  { step: 'afternoon', title: 'Afternoon — add to it', text: 'Adds a thought about grouping repeated student questions (14:10).' },
-  { step: 'evening', title: 'Evening — where did I leave off?', text: 'Moves the clock to 20:30 and opens the recap.' },
+  { step: 'morning', title: 'Morning: start an idea', text: 'Creates “Workshop assistant” and records the initial problem (09:05, simulated).' },
+  { step: 'afternoon', title: 'Afternoon: add to it', text: 'Adds a thought about grouping repeated student questions (14:10).' },
+  { step: 'evening', title: 'Evening: where did I leave off?', text: 'Moves the clock to 20:30 and opens the recap.' },
   { step: 'challenge', title: 'Challenge the interruption policy', text: 'Asks the (rule-based demo) thinking partner for a challenge.' },
-  { step: 'journal', title: 'Night — journal about the day', text: 'Records a journal entry with simulated calendar prompts (21:15).' },
+  { step: 'journal', title: 'Night: journal about the day', text: 'Records a journal entry with simulated calendar prompts (21:15).' },
 ]
 
 export function DemoPage({ me, onChange }: { me: MeDTO; onChange: () => void }) {
@@ -17,7 +17,7 @@ export function DemoPage({ me, onChange }: { me: MeDTO; onChange: () => void }) 
   return (
     <div>
       <h1 class="page-title">Demo controls</h1>
-      <p class="lede">Everything here is fictional and simulated: the clock, Notion, the calendar, the transcripts and the “AI” (a rule-based stand-in). You can drive the same story from the glasses (or the <a href="#/glasses">glasses preview</a>); these buttons just run the steps for you.</p>
+      <p class="lede">Everything in demo mode is fictional and simulated: the clock, Notion, the calendar, the transcripts and the “AI”, which is a rule-based stand-in. You can also drive the story from the glasses or the <a href="#/glasses">glasses preview</a>.</p>
       <Section title="Story" id="story">
         <ol class="demo-steps">
           {STEPS.map(s => (
@@ -36,12 +36,12 @@ export function DemoPage({ me, onChange }: { me: MeDTO; onChange: () => void }) 
             </li>
           ))}
         </ol>
-        <p class="muted small">After the challenge, open the idea and choose <em>Save as candidate</em> — it stays a suggestion, not a decision.</p>
+        <p class="muted small">After the challenge, open the idea and choose <em>Save as candidate</em> — it stays a suggestion, not one of your items.</p>
       </Section>
       <Section title="Simulated clock" id="clock">
         <p>Now: {me.simulatedNow ? new Date(me.simulatedNow).toLocaleString([], { timeZone: me.timeZone }) : 'real time'} ({me.timeZone})</p>
         <div class="row">
-          {(['morning', 'afternoon', 'evening', 'night'] as const).map(w => <Button key={w} kind="quiet" onClick={async () => { await api().demoTime(w); onChange() }}>{w}</Button>)}
+          {(['morning', 'afternoon', 'evening', 'night'] as const).map(w => <Button key={w} onClick={async () => { await api().demoTime(w); onChange() }}>{w}</Button>)}
         </div>
       </Section>
       <Section title="Failure drills" id="drills">

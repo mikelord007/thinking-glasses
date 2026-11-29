@@ -33,7 +33,7 @@ export function glassesSafe(s: string): string {
     .replace(/[–—]/g, '-')
     .replace(/…/g, '...')
     .replace(/·/g, '-')
-    .replace(/[^\x20-\x7e\n]/g, '')
+    .replace(/[^\x20-\x7e\n\u2605]/g, '') // the star is one of the glyphs Even documents as rendering reliably
 }
 
 /** Word-wrap to a column width (approximate; the firmware font is proportional). */

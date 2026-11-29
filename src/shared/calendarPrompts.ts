@@ -1,7 +1,7 @@
 import type { CalendarPrompt } from './types.js'
 import { spokenHour } from './time.js'
 
-/** Minimal, read-only view of a calendar event. Descriptions are never requested or stored. */
+/** Minimal, read-only view of a calendar event. Nothing here is stored; the description is only used to write a reflection question. */
 export interface CalendarEventLite {
   id: string
   title: string
@@ -10,6 +10,8 @@ export interface CalendarEventLite {
   allDay: boolean
   status: 'confirmed' | 'tentative' | 'cancelled'
   selfDeclined: boolean
+  /** Plain-text description, shortened. Absent when the event has none. */
+  description?: string
 }
 
 export const GENERIC_PROMPTS = [
