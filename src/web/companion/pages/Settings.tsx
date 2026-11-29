@@ -58,7 +58,7 @@ export function SettingsPage({ me, onChange }: { me: MeDTO; onChange: () => void
         <p class="muted small">Journal entries are never sent to research or web search.</p>
       </Section>
 
-      {!demo && <PairBrowser />}
+      <PairBrowser />
 
       <Section title="Session" id="session">
         <div class="row">

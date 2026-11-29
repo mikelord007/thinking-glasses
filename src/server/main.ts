@@ -3,6 +3,9 @@ import path from 'node:path'
 import { serve } from '@hono/node-server'
 import { serveStatic } from '@hono/node-server/serve-static'
 import { loadConfig } from './config.js'
+
+// Load .env if present (Node >= 21.7). Real environment variables take precedence.
+if (fs.existsSync('.env')) process.loadEnvFile('.env')
 import { AppContext } from './context.js'
 import { Db } from './db/db.js'
 import { createApp } from './app.js'
@@ -31,9 +34,8 @@ export function buildServer(cfg = loadConfig()) {
   return { app, ctx, svc, worker, db, cfg }
 }
 
-const isMain = process.argv[1] && path.resolve(process.argv[1]).replace(/\.ts$/, '.js') === path.resolve(new URL(import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1')).replace(/\.ts$/, '.js')
-
-if (isMain) {
+// Entry point: importing this module starts the server.
+{
   const { app, worker, cfg, ctx, svc } = buildServer()
   if (!cfg.encryptionKey) log.warn('APP_ENCRYPTION_KEY is not set: live Notion/Google connections are disabled until it is configured')
   if (cfg.workerEnabled) {

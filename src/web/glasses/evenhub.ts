@@ -115,9 +115,10 @@ export class EvenHubPlatform implements GlassesPlatform {
     const page = this.build(screen)
     if (!this.created) {
       const r = await this.bridge.createStartUpPageContainer(new CreateStartUpPageContainer(page))
-      if (r !== StartUpPageCreateResult.success) throw new Error(`createStartUpPageContainer failed (${r})`)
-      this.created = true
-      return
+      if (r === StartUpPageCreateResult.success) { this.created = true; return }
+      // After a WebView reload the startup page may already exist; a rebuild then succeeds.
+      if (await this.bridge.rebuildPageContainer(new RebuildPageContainer(page))) { this.created = true; return }
+      throw new Error(`createStartUpPageContainer failed (${r})`)
     }
     const ok = await this.bridge.rebuildPageContainer(new RebuildPageContainer(page))
     if (!ok) throw new Error('rebuildPageContainer failed')

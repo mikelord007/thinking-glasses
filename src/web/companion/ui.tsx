@@ -18,7 +18,6 @@ export function useData<T>(load: () => Promise<T>, deps: unknown[], pollMs?: num
     } catch (e) {
       if (alive.current) setError(e instanceof Error ? e.message : String(e))
     } finally { if (alive.current) setLoading(false) }
-  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, deps)
   useEffect(() => {
     alive.current = true

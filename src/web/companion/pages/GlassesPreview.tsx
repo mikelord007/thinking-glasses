@@ -32,7 +32,7 @@ export function GlassesPreviewPage({ me }: { me: MeDTO }) {
     }
     window.addEventListener('keydown', onKey)
     return () => { unsub(); ctl.dispose(); void p.stopMic(); window.removeEventListener('keydown', onKey) }
-  // eslint-disable-next-line
+
   }, [me.mode, me.timeZone, me.inputSourcePreference])
 
   if (inEven) return <p>You're in the Even app: the real glasses display is active. The preview is for desktop browsers.</p>

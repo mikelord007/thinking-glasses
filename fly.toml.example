@@ -1,0 +1,19 @@
+# Example Fly.io config (one machine + one volume; SQLite is single-writer). Rename to fly.toml and edit app name.
+app = "thinking-glasses-example"
+primary_region = "sin"
+
+[build]
+
+[env]
+  PORT = "8787"
+  DATA_DIR = "/data"
+
+[mounts]
+  source = "tg_data"
+  destination = "/data"
+
+[http_service]
+  internal_port = 8787
+  force_https = true
+  auto_stop_machines = "off"
+  min_machines_running = 1

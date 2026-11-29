@@ -1,0 +1,14 @@
+{
+  "package_id": "com.thinkingglasses.app",
+  "edition": "202601",
+  "name": "Thinking Glasses",
+  "version": "0.1.0",
+  "min_sdk_version": "0.0.16",
+  "entrypoint": "index.html",
+  "permissions": [
+    { "name": "g2-microphone", "desc": "Records your spoken journal entries and idea thoughts only while the recording screen is shown. You start and stop every recording." },
+    { "name": "phone-microphone", "desc": "Optional fallback: records from the phone microphone instead of the glasses when you choose it in Settings." },
+    { "name": "network", "desc": "Sends recordings to your Thinking Glasses server for transcription, AI summaries and Notion sync.", "whitelist": ["http://localhost:8787"] }
+  ],
+  "supported_languages": ["en"]
+}

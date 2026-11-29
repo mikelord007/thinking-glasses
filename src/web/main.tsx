@@ -1,5 +1,5 @@
 import { render } from 'preact'
-import { Api, localTokenStore, type TokenStore } from './api'
+import { Api, ApiError, localTokenStore, type TokenStore } from './api'
 import { App } from './companion/App'
 import { ApiContext } from './companion/ui'
 import { detectEvenHub, EvenHubPlatform } from './glasses/evenhub'
@@ -49,7 +49,11 @@ async function boot() {
   }
 
   async function startController() {
-    try { await refreshMe() } catch (e) { console.error(e) }
+    try { await refreshMe() } catch (e) {
+      // A stale token (401) signs out; onAuthChange then shows the welcome screen instead.
+      if (e instanceof ApiError && e.status === 401) return
+      console.error(e)
+    }
     controller?.dispose()
     controller = new GlassesController(p, api, opts)
     await controller.start()

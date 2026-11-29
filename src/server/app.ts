@@ -10,7 +10,6 @@ import { randomToken, sha256 } from './security/crypto.js'
 import { errMsg, log } from './security/log.js'
 import type { Services } from './services.js'
 import { GOOGLE_SCOPES, GoogleCalendar } from './calendar/calendar.js'
-import { HttpNotionApi } from './notion/api.js'
 
 type Env = { Variables: { userId: string } }
 
