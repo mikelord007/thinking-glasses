@@ -1,0 +1,9 @@
+node_modules/
+dist/
+dist-server/
+data/
+*.ehpk
+.env
+.env.local
+artifacts/screenshots/tmp/
+coverage/
